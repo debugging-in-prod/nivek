@@ -15,7 +15,7 @@ const pageTitle = computed(() => {
   if (p.startsWith('/overlay')) return 'Overlay'
   if (p.startsWith('/devlog')) return 'Devlog'
   if (p.startsWith('/auth')) return 'Signing in…'
-  return !!auth.user ? 'Dashboard' : 'Home'
+  return auth.user ? 'Dashboard' : 'Home'
 })
 
 // The command toggles only make sense on the authed dashboard at /.

@@ -43,6 +43,9 @@ jobs:
           cache: npm
           cache-dependency-path: nivek-nuxt/package-lock.json
       - run: npm ci
+      # ESLint fails on errors only; warnings are reported, not enforced.
+      - run: npm run lint
+      - run: npm run format:check
       - run: npm test
       - run: npm run build
 
