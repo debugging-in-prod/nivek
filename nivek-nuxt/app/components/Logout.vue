@@ -34,6 +34,6 @@ async function doLogout() {
   gap: 0.5rem;
 }
 .error {
-  color: #e06c75;
+  color: var(--nv-c-error-rose);
 }
 </style>

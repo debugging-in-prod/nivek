@@ -175,7 +175,7 @@ useHead({ title: 'Overlay — peanutbudderbot' })
   opacity: 0.8;
 }
 .state.error {
-  color: #e66;
+  color: var(--nv-c-error-light);
   opacity: 1;
   margin-top: 0.75rem;
 }
@@ -196,7 +196,7 @@ useHead({ title: 'Overlay — peanutbudderbot' })
   flex: 0 0 auto;
 }
 .dot.live {
-  background: hsla(160, 100%, 37%, 1);
+  background: var(--nv-c-green);
 }
 .warn {
   color: var(--color-text);
@@ -204,25 +204,25 @@ useHead({ title: 'Overlay — peanutbudderbot' })
   margin: 0 0 1rem 0;
   padding: 0.7rem 0.9rem;
   border-radius: 8px;
-  border: 1px solid hsla(35, 90%, 55%, 0.35);
-  background: hsla(35, 90%, 55%, 0.08);
+  border: 1px solid var(--nv-c-amber-a35);
+  background: var(--nv-c-amber-a08);
 }
 .warn.once {
-  border-color: hsla(0, 80%, 60%, 0.4);
-  background: hsla(0, 80%, 60%, 0.08);
+  border-color: var(--nv-c-red-a40);
+  background: var(--nv-c-red-a08);
 }
 .btn {
   font: inherit;
   cursor: pointer;
   padding: 0.55rem 1rem;
   border-radius: 8px;
-  border: 1px solid hsla(160, 100%, 37%, 0.5);
-  background: hsla(160, 100%, 37%, 0.12);
-  color: hsla(160, 100%, 37%, 1);
+  border: 1px solid var(--nv-c-green-a50);
+  background: var(--nv-c-green-a12);
+  color: var(--nv-c-green);
   transition: background-color 0.2s;
 }
 .btn:hover:not(:disabled) {
-  background: hsla(160, 100%, 37%, 0.22);
+  background: var(--nv-c-green-a22);
 }
 .btn:disabled {
   cursor: default;

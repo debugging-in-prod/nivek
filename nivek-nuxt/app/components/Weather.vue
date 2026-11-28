@@ -49,6 +49,6 @@ onMounted(() => {
 
 <style scoped>
 .error {
-  color: #e5484d;
+  color: var(--nv-c-error);
 }
 </style>

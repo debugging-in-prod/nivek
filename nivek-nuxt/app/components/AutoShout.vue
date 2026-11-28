@@ -113,7 +113,7 @@ onMounted(() => {
 
 <style scoped>
 .title {
-  border-bottom: 2px solid grey;
+  border-bottom: 2px solid var(--nv-c-gray);
 }
 .auto-shout-list {
   max-height: 600px;
@@ -142,14 +142,14 @@ input.form-control::placeholder {
 }
 .btn.btn-primary {
   background-color: transparent;
-  border: 1px solid gray;
+  border: 1px solid var(--nv-c-gray);
   color: inherit;
 }
 form {
-  border-top: 2px solid gray;
-  border-bottom: 2px solid gray;
+  border-top: 2px solid var(--nv-c-gray);
+  border-bottom: 2px solid var(--nv-c-gray);
 }
 .error {
-  color: #e5484d;
+  color: var(--nv-c-error);
 }
 </style>

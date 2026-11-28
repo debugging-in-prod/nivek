@@ -59,6 +59,6 @@ onMounted(async () => {
   text-align: center;
 }
 .red {
-  color: #e06c75;
+  color: var(--nv-c-error-rose);
 }
 </style>

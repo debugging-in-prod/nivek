@@ -66,11 +66,11 @@ async function toggle(event: Event) {
 .switch-label input {
   width: 2.25rem;
   height: 1.1rem;
-  accent-color: hsla(160, 100%, 37%, 1);
+  accent-color: var(--nv-c-green);
   cursor: pointer;
 }
 .error {
-  color: #e66;
+  color: var(--nv-c-error-light);
   margin-top: 0.35rem;
 }
 </style>

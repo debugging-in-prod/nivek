@@ -423,8 +423,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .df-page {
   padding: 1rem 2rem;
-  color: #ddd;
-  background: #1a1a1a;
+  color: var(--nv-c-gray-ddd);
+  background: var(--nv-c-gray-1a1a1a);
   min-height: 100vh;
   font-family: system-ui, sans-serif;
 }
@@ -439,7 +439,7 @@ onBeforeUnmount(() => {
 
 header h1 {
   margin: 0 0 0.25rem 0;
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 
 .nav-group {
@@ -450,9 +450,9 @@ header h1 {
 /* Themed button-link: dark surface, green accent matching .hud headings. */
 .nav-btn {
   display: inline-block;
-  background: #222;
-  color: #6fb;
-  border: 1px solid #3a6;
+  background: var(--nv-c-gray-222);
+  color: var(--nv-c-mint);
+  border: 1px solid var(--nv-c-mint-dark);
   border-radius: 4px;
   padding: 0.35rem 0.9rem;
   font-family: monospace;
@@ -461,27 +461,27 @@ header h1 {
   white-space: nowrap;
 }
 .nav-btn:hover {
-  background: #2a3a30;
-  border-color: #6fb;
+  background: var(--nv-c-mint-bg);
+  border-color: var(--nv-c-mint);
 }
 
 .capture-info {
-  color: #888;
+  color: var(--nv-c-gray-888);
   font-size: 0.85rem;
   margin: 0 0 1rem 0;
 }
 
 .error {
-  background: #422;
-  border: 1px solid #844;
+  background: var(--nv-c-error-bg);
+  border: 1px solid var(--nv-c-error-border);
   padding: 0.5rem 1rem;
   border-radius: 4px;
   margin-bottom: 1rem;
 }
 
 .waiting {
-  background: #000;
-  border: 1px solid #333;
+  background: var(--nv-c-black);
+  border: 1px solid var(--nv-c-gray-333);
   border-radius: 4px;
   padding: 4rem 2rem;
   text-align: center;
@@ -493,14 +493,14 @@ header h1 {
 }
 
 .waiting-text {
-  color: #6fb;
+  color: var(--nv-c-mint);
   font-size: 1.5rem;
   font-family: monospace;
   margin: 0;
 }
 
 .waiting-hint {
-  color: #666;
+  color: var(--nv-c-gray-666);
   font-size: 0.9rem;
   margin-top: 0.5rem;
 }
@@ -521,22 +521,22 @@ header h1 {
   min-width: 0;
   max-height: 78vh;
   overflow: auto;
-  border: 1px solid #333;
-  background: #000;
+  border: 1px solid var(--nv-c-gray-333);
+  background: var(--nv-c-black);
   /* keep wheel scrolling inside the map from chaining to the page */
   overscroll-behavior: contain;
 }
 
 canvas {
   display: block;
-  background: #000;
+  background: var(--nv-c-black);
   cursor: crosshair;
   image-rendering: pixelated;
 }
 
 .hud {
-  background: #222;
-  border: 1px solid #333;
+  background: var(--nv-c-gray-222);
+  border: 1px solid var(--nv-c-gray-333);
   border-radius: 4px;
   padding: 1rem;
   min-width: 240px;
@@ -545,7 +545,7 @@ canvas {
 
 .hud h3 {
   margin: 0 0 0.5rem 0;
-  color: #6fb;
+  color: var(--nv-c-mint);
   font-size: 0.9rem;
   text-transform: uppercase;
   letter-spacing: 1px;
@@ -564,9 +564,9 @@ canvas {
 }
 
 .z-btn {
-  background: #333;
-  color: #fff;
-  border: 1px solid #555;
+  background: var(--nv-c-gray-333);
+  color: var(--vt-c-white);
+  border: 1px solid var(--nv-c-gray-555);
   border-radius: 3px;
   padding: 0.25rem 0.6rem;
   cursor: pointer;
@@ -575,8 +575,8 @@ canvas {
 }
 
 .z-btn:hover:not(:disabled) {
-  background: #444;
-  border-color: #777;
+  background: var(--nv-c-gray-444);
+  border-color: var(--nv-c-gray-777);
 }
 
 .z-btn:disabled {
@@ -585,16 +585,16 @@ canvas {
 }
 
 .z-current {
-  color: #ddd;
+  color: var(--nv-c-gray-ddd);
   font-size: 0.95rem;
 }
 
 .z-current strong {
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 
 .z-hint {
-  color: #666;
+  color: var(--nv-c-gray-666);
   font-size: 0.75rem;
   margin: 0.4rem 0 0 0;
 }
@@ -607,16 +607,16 @@ canvas {
 }
 
 .elev-jump label {
-  color: #ddd;
+  color: var(--nv-c-gray-ddd);
   font-size: 0.85rem;
 }
 
 .elev-jump-input {
   flex: 1;
   min-width: 0;
-  background: #1a1a1a;
-  color: #fff;
-  border: 1px solid #555;
+  background: var(--nv-c-gray-1a1a1a);
+  color: var(--vt-c-white);
+  border: 1px solid var(--nv-c-gray-555);
   border-radius: 3px;
   padding: 0.25rem 0.5rem;
   font-family: inherit;
@@ -625,7 +625,7 @@ canvas {
 
 .elev-jump-input:focus {
   outline: none;
-  border-color: #6fb;
+  border-color: var(--nv-c-mint);
 }
 
 .elev-jump-input:disabled {
@@ -634,7 +634,7 @@ canvas {
 }
 
 .elev-jump-input::placeholder {
-  color: #666;
+  color: var(--nv-c-gray-666);
 }
 
 .coord-row {
@@ -645,23 +645,23 @@ canvas {
 }
 
 .coord-row .label {
-  color: #888;
+  color: var(--nv-c-gray-888);
   width: 70px;
 }
 
 .coord-row .coord {
-  color: #fff;
+  color: var(--vt-c-white);
 }
 
 .coord-row .coord.muted {
-  color: #555;
+  color: var(--nv-c-gray-555);
 }
 
 .clear-btn {
   margin-left: auto;
-  background: #333;
-  color: #ddd;
-  border: 1px solid #555;
+  background: var(--nv-c-gray-333);
+  color: var(--nv-c-gray-ddd);
+  border: 1px solid var(--nv-c-gray-555);
   border-radius: 3px;
   padding: 0.1rem 0.55rem;
   cursor: pointer;
@@ -669,8 +669,8 @@ canvas {
   font-size: 0.78rem;
 }
 .clear-btn:hover:not(:disabled) {
-  background: #444;
-  border-color: #777;
+  background: var(--nv-c-gray-444);
+  border-color: var(--nv-c-gray-777);
 }
 .clear-btn:disabled {
   opacity: 0.4;
@@ -685,7 +685,7 @@ canvas {
   overflow-y: auto;
 }
 .selected-list .coord {
-  color: #fff;
+  color: var(--vt-c-white);
   font-size: 0.85rem;
   padding: 0.1rem 0;
 }
@@ -710,50 +710,50 @@ canvas {
   display: inline-block;
   width: 14px;
   height: 14px;
-  border: 1px solid #444;
+  border: 1px solid var(--nv-c-gray-444);
 }
 
 .swatch.wall {
-  background: #555;
+  background: var(--nv-c-df-tile-wall);
 }
 .swatch.floor {
-  background: #888;
+  background: var(--nv-c-df-tile-floor);
 }
 .swatch.ramp {
-  background: #a07040;
+  background: var(--nv-c-df-tile-ramp);
 }
 .swatch.stair {
-  background: #665;
+  background: var(--nv-c-df-tile-stair);
 }
 .swatch.water {
-  background: #3a8fc7;
+  background: var(--nv-c-df-tile-water);
 }
 .swatch.magma {
-  background: #d04020;
+  background: var(--nv-c-df-tile-magma);
 }
 .swatch.tree {
-  background: #6b3e1c;
+  background: var(--nv-c-df-tile-tree);
 }
 .swatch.workshop {
-  background: #a06e32;
+  background: var(--nv-c-df-workshop-swatch);
 }
 .swatch.furnace {
-  background: #be4628;
+  background: var(--nv-c-df-furnace-swatch);
 }
 .swatch.stockpile {
-  background: #3c6496;
+  background: var(--nv-c-df-stockpile-swatch);
 }
 
 .furniture-legend code {
-  background: #333;
+  background: var(--nv-c-gray-333);
   padding: 0 0.3rem;
   border-radius: 2px;
-  color: #fff;
+  color: var(--vt-c-white);
 }
 
 .note {
   margin-top: 1.5rem;
   font-size: 0.8rem;
-  color: #666;
+  color: var(--nv-c-gray-666);
 }
 </style>

@@ -128,8 +128,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .df-page {
   padding: 1rem 2rem;
-  color: #ddd;
-  background: #1a1a1a;
+  color: var(--nv-c-gray-ddd);
+  background: var(--nv-c-gray-1a1a1a);
   min-height: 100vh;
   font-family: system-ui, sans-serif;
 }
@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
 
 header h1 {
   margin: 0 0 0.25rem 0;
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 
 .nav-group {
@@ -154,9 +154,9 @@ header h1 {
 
 .nav-btn {
   display: inline-block;
-  background: #222;
-  color: #6fb;
-  border: 1px solid #3a6;
+  background: var(--nv-c-gray-222);
+  color: var(--nv-c-mint);
+  border: 1px solid var(--nv-c-mint-dark);
   border-radius: 4px;
   padding: 0.35rem 0.9rem;
   font-family: monospace;
@@ -165,40 +165,40 @@ header h1 {
   white-space: nowrap;
 }
 .nav-btn:hover {
-  background: #2a3a30;
-  border-color: #6fb;
+  background: var(--nv-c-mint-bg);
+  border-color: var(--nv-c-mint);
 }
 
 .capture-info {
-  color: #888;
+  color: var(--nv-c-gray-888);
   font-size: 0.85rem;
   margin: 0 0 0.25rem 0;
 }
 
 .appoint-hint {
-  color: #888;
+  color: var(--nv-c-gray-888);
   font-size: 0.82rem;
   margin: 0 0 1rem 0;
 }
 .appoint-hint code {
-  background: #2a3a30;
-  color: #6fb;
+  background: var(--nv-c-mint-bg);
+  color: var(--nv-c-mint);
   padding: 0.1rem 0.4rem;
   border-radius: 3px;
   font-size: 0.8rem;
 }
 
 .error {
-  background: #422;
-  border: 1px solid #844;
+  background: var(--nv-c-error-bg);
+  border: 1px solid var(--nv-c-error-border);
   padding: 0.5rem 1rem;
   border-radius: 4px;
   margin-bottom: 1rem;
 }
 
 .waiting {
-  background: #000;
-  border: 1px solid #333;
+  background: var(--nv-c-black);
+  border: 1px solid var(--nv-c-gray-333);
   border-radius: 4px;
   padding: 4rem 2rem;
   text-align: center;
@@ -209,13 +209,13 @@ header h1 {
   align-items: center;
 }
 .waiting-text {
-  color: #6fb;
+  color: var(--nv-c-mint);
   font-size: 1.5rem;
   font-family: monospace;
   margin: 0;
 }
 .waiting-hint {
-  color: #666;
+  color: var(--nv-c-gray-666);
   font-size: 0.9rem;
   margin-top: 0.5rem;
 }
@@ -227,41 +227,41 @@ header h1 {
 }
 .citizen-table th {
   text-align: left;
-  color: #6fb;
+  color: var(--nv-c-mint);
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 1px;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--nv-c-gray-333);
   padding: 0.4rem 0.75rem;
 }
 .citizen-table td {
   padding: 0.35rem 0.75rem;
-  border-bottom: 1px solid #242424;
+  border-bottom: 1px solid var(--nv-c-gray-242424);
 }
 .citizen-table tbody tr:hover {
-  background: #202020;
+  background: var(--nv-c-gray-202020);
 }
 .citizen-table .id {
   font-family: monospace;
-  color: #6fb;
+  color: var(--nv-c-mint);
   white-space: nowrap;
 }
 .citizen-table .name {
-  color: #fff;
+  color: var(--vt-c-white);
   font-weight: bold;
 }
 .citizen-table .num {
   text-align: right;
 }
 .citizen-table .job {
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 .citizen-table .job .muted {
-  color: #555;
+  color: var(--nv-c-gray-555);
   font-style: italic;
 }
 .citizen-table .pos {
-  color: #888;
+  color: var(--nv-c-gray-888);
   font-family: monospace;
   font-size: 0.8rem;
 }
@@ -276,18 +276,18 @@ header h1 {
 }
 .stress-text {
   font-size: 0.8rem;
-  color: #aaa;
+  color: var(--nv-c-gray-aaa);
 }
 .stress-dot.stress-happy {
-  background: #4caf50;
+  background: var(--nv-c-status-good);
 }
 .stress-dot.stress-neutral {
-  background: #aaa;
+  background: var(--nv-c-gray-aaa);
 }
 .stress-dot.stress-unhappy {
-  background: #ff9800;
+  background: var(--nv-c-status-warn);
 }
 .stress-dot.stress-bad {
-  background: #f44336;
+  background: var(--nv-c-status-bad);
 }
 </style>

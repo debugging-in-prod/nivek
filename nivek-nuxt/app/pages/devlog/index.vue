@@ -17,13 +17,13 @@ const updatesHtml = computed(() => marked.parse(updatesMd) as string)
   padding: 1rem;
 }
 .updates-section h2 {
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 .updates-body :deep(h3) {
-  color: #6fb;
+  color: var(--nv-c-mint);
   margin-top: 2rem;
 }
 .updates-body :deep(a) {
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 </style>
