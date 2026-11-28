@@ -31,7 +31,7 @@ matter least. See the status table below for what has landed.
 | R2.3 | done | #221 |
 | R2.4 | done | #237 |
 | R2.5 | done | #236 |
-| R2.6 | done (CI lint step done in #281; colour variables still a follow-up) | issue #272, #281 |
+| R2.6 | done (CI lint step done in #281; colour variables done in issue #285) | issue #272, #281, #285 |
 | R3.1 | done | #213 |
 | R3.2 | done | #218 |
 | R3.3 | done | #207 |
@@ -156,8 +156,11 @@ through the affected panels on prod after deploy.
   codebase was reformatted in one mechanical commit. `lint` is report-only
   (no `--fix` applied); the CI lint step and colour variables are still open.
   **Follow-up done (issue #281):** the `nuxt` CI job now runs `npm run lint`
-  (fails on errors; warnings report-only) and `npm run format:check`. Colour
-  variables are still open.
+  (fails on errors; warnings report-only) and `npm run format:check`.
+  **Follow-up done (issue #285):** colour literals in `nivek-nuxt` styles and
+  the DF canvas renderer were replaced with CSS variables defined in
+  `assets/css/base.css` (fixed `--nv-c-*` palette, same value in light and
+  dark mode). Nothing in R2.6 is open now.
 - **Scope:** add Prettier (2-space) and ESLint (`@nuxt/eslint`) with a
   `lint` script. Reformat in one mechanical commit with nothing else in it.
   Turning on the CI lint step is a separate follow-up PR. Replacing colour
