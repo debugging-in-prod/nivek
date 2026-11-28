@@ -128,5 +128,6 @@ async function loadThings() {
 
 - Pure logic in `utils/` gets a `tests/<name>.test.ts` (Node test runner with
   native TS stripping; see `tests/publicStats.test.ts`).
-- `npm run build` must pass. `npm run lint` (ESLint via `@nuxt/eslint`) is
-  report-only and not yet a CI step; `nuxi typecheck` isn't set up.
+- `npm run build` must pass. CI also runs `npm run lint` (ESLint via
+  `@nuxt/eslint`; errors fail the job, warnings are report-only) and
+  `npm run format:check` (Prettier). `nuxi typecheck` isn't set up.

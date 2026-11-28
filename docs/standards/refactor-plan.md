@@ -31,7 +31,7 @@ matter least. See the status table below for what has landed.
 | R2.3 | done | #221 |
 | R2.4 | done | #237 |
 | R2.5 | done | #236 |
-| R2.6 | done (lint is report-only; CI lint step and colour variables are follow-ups) | issue #272 |
+| R2.6 | done (CI lint step done in #281; colour variables still a follow-up) | issue #272, #281 |
 | R3.1 | done | #213 |
 | R3.2 | done | #218 |
 | R3.3 | done | #207 |
@@ -155,6 +155,9 @@ through the affected panels on prod after deploy.
   devDependencies with `lint`, `format`, and `format:check` scripts. The
   codebase was reformatted in one mechanical commit. `lint` is report-only
   (no `--fix` applied); the CI lint step and colour variables are still open.
+  **Follow-up done (issue #281):** the `nuxt` CI job now runs `npm run lint`
+  (fails on errors; warnings report-only) and `npm run format:check`. Colour
+  variables are still open.
 - **Scope:** add Prettier (2-space) and ESLint (`@nuxt/eslint`) with a
   `lint` script. Reformat in one mechanical commit with nothing else in it.
   Turning on the CI lint step is a separate follow-up PR. Replacing colour
