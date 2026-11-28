@@ -123,7 +123,7 @@ All jobs in `.github/workflows/ci.yml` must be green:
 | Job | Runs |
 | --- | --- |
 | `go` | `gofmt -l cmd internal` (must print nothing), `go test -race ./...`, `go vet ./...` |
-| `nuxt` | `npm ci && npm run build` in `nivek-nuxt` |
+| `nuxt` | `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run build` in `nivek-nuxt` |
 | `db-migrations` | `init.sql` plus every `prod-apply-*.sql` applied twice, then `go vet -tags integration` and the integration tests |
 
 Run the same commands locally before pushing. New logic ships with unit tests.

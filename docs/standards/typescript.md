@@ -1,7 +1,8 @@
 # TypeScript / Nuxt standards
 
 These rules apply to `nivek-nuxt/` (Nuxt 4, Vue 3, Pinia, Bootstrap 5 CSS).
-Source lives under `nivek-nuxt/app/`. CI job `nuxt` runs `npm ci && npm run build`.
+Source lives under `nivek-nuxt/app/`. CI job `nuxt` runs `npm ci`, `npm run lint`, `npm run format:check`,
+`npm run typecheck`, `npm test`, and `npm run build`.
 
 ## 1. Directory layout
 
@@ -130,4 +131,5 @@ async function loadThings() {
   native TS stripping; see `tests/publicStats.test.ts`).
 - `npm run build` must pass. CI also runs `npm run lint` (ESLint via
   `@nuxt/eslint`; errors fail the job, warnings are report-only) and
-  `npm run format:check` (Prettier). `nuxi typecheck` isn't set up.
+  `npm run format:check` (Prettier), and `npm run typecheck` (`nuxt typecheck`
+  via `vue-tsc`; any type error fails the job).

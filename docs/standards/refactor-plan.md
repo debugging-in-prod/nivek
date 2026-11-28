@@ -84,7 +84,7 @@ commit on every run.
 
 ### R1.1 Run frontend unit tests in CI (F13)
 - **Status:** done (#271). Owner approved the `.github/workflows/ci.yml`
-  edit.
+  edit. The F13 typecheck step followed in #283 (`npm run typecheck`).
 - **Scope:** add `- run: npm test` to the `nuxt` job in
   `.github/workflows/ci.yml`. This edits a CI workflow, not a deploy
   workflow, but still needs explicit maintainer approval.
