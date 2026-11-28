@@ -124,7 +124,7 @@ onMounted(() => {
 
 <style scoped>
 .title {
-  border-bottom: 2px solid grey;
+  border-bottom: 2px solid var(--nv-c-gray);
 }
 .chat-shortcuts {
   font-size: 0.9rem;
@@ -132,7 +132,7 @@ onMounted(() => {
 }
 .form-control {
   background-color: unset;
-  border: 1px solid gray;
+  border: 1px solid var(--nv-c-gray);
   border-radius: 6px;
   color: unset;
   width: 100%;
@@ -144,12 +144,12 @@ onMounted(() => {
 }
 .btn.btn-primary {
   background-color: transparent;
-  border: 1px solid gray;
+  border: 1px solid var(--nv-c-gray);
   color: inherit;
 }
 form {
-  border-top: 2px solid gray;
-  border-bottom: 2px solid gray;
+  border-top: 2px solid var(--nv-c-gray);
+  border-bottom: 2px solid var(--nv-c-gray);
 }
 .form-group {
   margin-bottom: 0.5rem;
@@ -161,7 +161,7 @@ form {
 .empty.error {
   opacity: 1;
   font-style: normal;
-  color: #e66;
+  color: var(--nv-c-error-light);
 }
 .current {
   display: flex;

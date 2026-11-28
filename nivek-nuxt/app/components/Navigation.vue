@@ -37,11 +37,11 @@ const hasOverlayAccess = useHasOverlayAccess()
     color 0.2s;
 }
 .nav-link:hover {
-  background-color: hsla(160, 100%, 37%, 0.15);
-  color: hsla(160, 100%, 37%, 1);
+  background-color: var(--nv-c-green-a15);
+  color: var(--nv-c-green);
 }
 .router-link-active.nav-link {
-  color: hsla(160, 100%, 37%, 1);
-  background-color: hsla(160, 100%, 37%, 0.1);
+  color: var(--nv-c-green);
+  background-color: var(--nv-c-green-a10);
 }
 </style>

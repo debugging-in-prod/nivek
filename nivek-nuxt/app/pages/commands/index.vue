@@ -135,7 +135,7 @@ useHead({ title: 'Commands — peanutbudderbot' })
   opacity: 0.8;
 }
 .state.error {
-  color: #e66;
+  color: var(--nv-c-error-light);
 }
 .cmd-list {
   list-style: none;
@@ -161,14 +161,14 @@ useHead({ title: 'Commands — peanutbudderbot' })
 .trigger {
   font-size: 1.05rem;
   font-weight: 600;
-  color: hsla(160, 100%, 37%, 1);
-  background: hsla(160, 100%, 37%, 0.1);
+  color: var(--nv-c-green);
+  background: var(--nv-c-green-a10);
   padding: 0.15rem 0.5rem;
   border-radius: 6px;
 }
 .trigger.action {
-  background: hsla(200, 90%, 50%, 0.12);
-  color: hsla(200, 90%, 55%, 1);
+  background: var(--nv-c-blue-l50-a12);
+  color: var(--nv-c-blue-l55);
 }
 .badge {
   font-size: 0.75rem;

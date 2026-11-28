@@ -21,6 +21,90 @@
   --vt-c-text-dark-2: rgba(235, 235, 235, 0.64);
 }
 
+/*
+ * Fixed project palette. These have the same value in light and dark mode:
+ * never redefine them in the prefers-color-scheme block below. Components use
+ * these (or the semantic variables) instead of hex/rgb/hsl literals.
+ */
+:root {
+  /* brand green and its translucent tints */
+  --nv-c-green: hsla(160, 100%, 37%, 1);
+  --nv-c-green-a10: hsla(160, 100%, 37%, 0.1);
+  --nv-c-green-a12: hsla(160, 100%, 37%, 0.12);
+  --nv-c-green-a15: hsla(160, 100%, 37%, 0.15);
+  --nv-c-green-a20: hsla(160, 100%, 37%, 0.2);
+  --nv-c-green-a22: hsla(160, 100%, 37%, 0.22);
+  --nv-c-green-a50: hsla(160, 100%, 37%, 0.5);
+
+  /* other accents */
+  --nv-c-blue-l55: hsla(200, 90%, 55%, 1);
+  --nv-c-blue-l50-a12: hsla(200, 90%, 50%, 0.12);
+  --nv-c-amber-a35: hsla(35, 90%, 55%, 0.35);
+  --nv-c-amber-a08: hsla(35, 90%, 55%, 0.08);
+  --nv-c-red-a40: hsla(0, 80%, 60%, 0.4);
+  --nv-c-red-a08: hsla(0, 80%, 60%, 0.08);
+
+  /* error text */
+  --nv-c-error: #e5484d;
+  --nv-c-error-rose: #e06c75;
+  --nv-c-error-light: #e66;
+
+  /* neutrals (named by value) */
+  --nv-c-black: #000;
+  --nv-c-gray-111: #111;
+  --nv-c-gray-1a1a1a: #1a1a1a;
+  --nv-c-gray-202020: #202020;
+  --nv-c-gray-222: #222;
+  --nv-c-gray-242424: #242424;
+  --nv-c-gray-333: #333;
+  --nv-c-gray-444: #444;
+  --nv-c-gray-555: #555;
+  --nv-c-gray-646464: rgb(100, 100, 100);
+  --nv-c-gray-666: #666;
+  --nv-c-gray-777: #777;
+  --nv-c-gray: gray;
+  --nv-c-gray-888: #888;
+  --nv-c-gray-aaa: #aaa;
+  --nv-c-gray-ccc: #ccc;
+  --nv-c-gray-ddd: #ddd;
+
+  /* DF pages (dark terminal look) */
+  --nv-c-mint: #6fb;
+  --nv-c-mint-dark: #3a6;
+  --nv-c-mint-bg: #2a3a30;
+  --nv-c-mint-bg-dark: #1f2a25;
+  --nv-c-ice: #aef;
+  --nv-c-error-bg: #422;
+  --nv-c-error-border: #844;
+  --nv-c-status-good: #4caf50;
+  --nv-c-status-warn: #ff9800;
+  --nv-c-status-bad: #f44336;
+
+  /* DF map: tiles (canvas + legend), footprints, grid, glyphs */
+  --nv-c-df-tile-unknown: var(--nv-c-gray-111);
+  --nv-c-df-tile-wall: var(--nv-c-gray-555);
+  --nv-c-df-tile-floor: var(--nv-c-gray-888);
+  --nv-c-df-tile-ramp: #a07040;
+  --nv-c-df-tile-stair: #665;
+  --nv-c-df-tile-water: #3a8fc7;
+  --nv-c-df-tile-magma: #d04020;
+  --nv-c-df-tile-tree: #6b3e1c;
+  --nv-c-df-workshop-fill: rgba(160, 110, 50, 0.45);
+  --nv-c-df-workshop-border: #d4a060;
+  --nv-c-df-workshop-label: #ffe2b8;
+  --nv-c-df-workshop-swatch: #a06e32;
+  --nv-c-df-furnace-fill: rgba(190, 70, 40, 0.45);
+  --nv-c-df-furnace-border: #e07050;
+  --nv-c-df-furnace-label: #ffd4c0;
+  --nv-c-df-furnace-swatch: #be4628;
+  --nv-c-df-stockpile-fill: rgba(60, 100, 150, 0.4);
+  --nv-c-df-stockpile-border: #6fa0d8;
+  --nv-c-df-stockpile-label: #cfe2ff;
+  --nv-c-df-stockpile-swatch: #3c6496;
+  --nv-c-df-grid: rgba(0, 0, 0, 0.15);
+  --nv-c-df-glyph: var(--vt-c-white);
+}
+
 /* semantic color variables for this project */
 :root {
   --color-background: var(--vt-c-white);

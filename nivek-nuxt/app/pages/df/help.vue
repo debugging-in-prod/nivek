@@ -154,15 +154,15 @@ const commands = [
 <style scoped>
 .df-page {
   padding: 1rem 2rem;
-  color: #ddd;
-  background: #1a1a1a;
+  color: var(--nv-c-gray-ddd);
+  background: var(--nv-c-gray-1a1a1a);
   min-height: 100vh;
   font-family: system-ui, sans-serif;
 }
 
 header h1 {
   margin: 0 0 0.25rem 0;
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 
 .header-row {
@@ -180,9 +180,9 @@ header h1 {
 
 .nav-btn {
   display: inline-block;
-  background: #222;
-  color: #6fb;
-  border: 1px solid #3a6;
+  background: var(--nv-c-gray-222);
+  color: var(--nv-c-mint);
+  border: 1px solid var(--nv-c-mint-dark);
   border-radius: 4px;
   padding: 0.35rem 0.9rem;
   font-family: monospace;
@@ -191,43 +191,43 @@ header h1 {
   white-space: nowrap;
 }
 .nav-btn:hover {
-  background: #2a3a30;
-  border-color: #6fb;
+  background: var(--nv-c-mint-bg);
+  border-color: var(--nv-c-mint);
 }
 
 .lede {
-  color: #aaa;
+  color: var(--nv-c-gray-aaa);
   font-size: 0.92rem;
   margin: 0 0 1.5rem 0;
   max-width: 70ch;
 }
 .lede code,
 .tolerance-note code {
-  background: #2a3a30;
-  color: #6fb;
+  background: var(--nv-c-mint-bg);
+  color: var(--nv-c-mint);
   padding: 0.1rem 0.4rem;
   border-radius: 3px;
   font-size: 0.85em;
 }
 .lede a {
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 
 section {
   margin-top: 2rem;
 }
 section h2 {
-  color: #6fb;
+  color: var(--nv-c-mint);
   font-size: 1.2rem;
   text-transform: uppercase;
   letter-spacing: 1px;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--nv-c-gray-333);
   padding-bottom: 0.4rem;
   margin: 0 0 1rem 0;
 }
 
 .tolerance-note {
-  color: #888;
+  color: var(--nv-c-gray-888);
   font-size: 0.85rem;
   margin: 0 0 1rem 0;
   max-width: 80ch;
@@ -240,27 +240,27 @@ section h2 {
 }
 .cmd-table th {
   text-align: left;
-  color: #6fb;
+  color: var(--nv-c-mint);
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 1px;
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid var(--nv-c-gray-333);
   padding: 0.4rem 0.75rem;
 }
 .cmd-table td {
   padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid #242424;
+  border-bottom: 1px solid var(--nv-c-gray-242424);
   vertical-align: top;
 }
 .cmd-table .verb {
-  color: #6fb;
+  color: var(--nv-c-mint);
   font-family: monospace;
   font-weight: bold;
   white-space: nowrap;
 }
 .cmd-table code {
-  background: #2a3a30;
-  color: #6fb;
+  background: var(--nv-c-mint-bg);
+  color: var(--nv-c-mint);
   padding: 0.1rem 0.4rem;
   border-radius: 3px;
   font-family: monospace;
@@ -268,33 +268,33 @@ section h2 {
   white-space: nowrap;
 }
 .cmd-table code.example {
-  background: #1f2a25;
-  color: #aef;
+  background: var(--nv-c-mint-bg-dark);
+  color: var(--nv-c-ice);
 }
 
 .updates-body {
-  color: #ccc;
+  color: var(--nv-c-gray-ccc);
   font-size: 0.95rem;
   max-width: 80ch;
   line-height: 1.5;
 }
 .updates-body :deep(h3) {
-  color: #6fb;
+  color: var(--nv-c-mint);
   font-size: 1rem;
   margin: 1.5rem 0 0.5rem 0;
 }
 .updates-body :deep(a) {
-  color: #6fb;
+  color: var(--nv-c-mint);
 }
 .updates-body :deep(code) {
-  background: #2a3a30;
-  color: #6fb;
+  background: var(--nv-c-mint-bg);
+  color: var(--nv-c-mint);
   padding: 0.1rem 0.4rem;
   border-radius: 3px;
   font-size: 0.9em;
 }
 .updates-body :deep(em) {
-  color: #888;
+  color: var(--nv-c-gray-888);
   font-style: italic;
 }
 </style>

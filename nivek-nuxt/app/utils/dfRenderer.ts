@@ -6,28 +6,31 @@ export const DEFAULT_CELL_SIZE = 10
 export const MIN_CELL_SIZE = 2
 export const MAX_CELL_SIZE = 40
 
+// Canvas colours are read from the CSS variables in assets/css/base.css so the
+// stylesheet stays the single colour source (the legend swatches use the same
+// variables). Resolved once per draw.
+function cssColor(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+}
+
 // Tile fill colors. Distinct enough to read at a glance, muted enough that
 // furniture overlays sit on top legibly.
-const TILE_COLORS: Record<number, string> = {
-  [TileType.Unknown]: '#111',
-  [TileType.Wall]: '#555',
-  [TileType.Floor]: '#888',
-  [TileType.Ramp]: '#a07040',
-  [TileType.Stair]: '#665',
-  [TileType.Water]: '#3a8fc7',
-  [TileType.Magma]: '#d04020',
-  [TileType.Tree]: '#6b3e1c',
+const TILE_COLOR_VARS: Record<number, string> = {
+  [TileType.Unknown]: '--nv-c-df-tile-unknown',
+  [TileType.Wall]: '--nv-c-df-tile-wall',
+  [TileType.Floor]: '--nv-c-df-tile-floor',
+  [TileType.Ramp]: '--nv-c-df-tile-ramp',
+  [TileType.Stair]: '--nv-c-df-tile-stair',
+  [TileType.Water]: '--nv-c-df-tile-water',
+  [TileType.Magma]: '--nv-c-df-tile-magma',
+  [TileType.Tree]: '--nv-c-df-tile-tree',
 }
 
 // Footprint tints by kind. Drawn translucent over the tile layer so the
 // underlying floor/ramp still reads through, with a matching border. The
-// label text color matches the border. Kept distinct from any TILE_COLORS
+// label text color matches the border. Kept distinct from any tile colour
 // hue so the boundaries are obvious at a glance.
-const FOOTPRINT_STYLES: Record<string, { fill: string; border: string; label: string }> = {
-  workshop: { fill: 'rgba(160, 110, 50, 0.45)', border: '#d4a060', label: '#ffe2b8' },
-  furnace: { fill: 'rgba(190, 70, 40, 0.45)', border: '#e07050', label: '#ffd4c0' },
-  stockpile: { fill: 'rgba(60, 100, 150, 0.40)', border: '#6fa0d8', label: '#cfe2ff' },
-}
+const FOOTPRINT_KINDS = ['workshop', 'furnace', 'stockpile'] as const
 
 // One-character glyph for each known furniture type. Anything unrecognized
 // falls back to '?' so missing mappings are visible rather than invisible.
@@ -58,11 +61,22 @@ export function drawLevel(
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
+  const tileColors: Record<number, string> = {}
+  for (const [t, name] of Object.entries(TILE_COLOR_VARS)) tileColors[Number(t)] = cssColor(name)
+  const footprintStyles: Record<string, { fill: string; border: string; label: string }> = {}
+  for (const kind of FOOTPRINT_KINDS) {
+    footprintStyles[kind] = {
+      fill: cssColor(`--nv-c-df-${kind}-fill`),
+      border: cssColor(`--nv-c-df-${kind}-border`),
+      label: cssColor(`--nv-c-df-${kind}-label`),
+    }
+  }
+
   // Tiles first (background layer).
   for (let y = 0; y < snap.height; y++) {
     for (let x = 0; x < snap.width; x++) {
       const t = level.tiles[y * snap.width + x] ?? TileType.Unknown
-      ctx.fillStyle = TILE_COLORS[t] ?? TILE_COLORS[TileType.Unknown]!
+      ctx.fillStyle = tileColors[t] ?? tileColors[TileType.Unknown]!
       ctx.fillRect(x * cellSize, y * cellSize, cellSize, cellSize)
     }
   }
@@ -70,7 +84,7 @@ export function drawLevel(
   // Grid lines only when cells are big enough that they aid the eye
   // rather than smearing the whole canvas into lines.
   if (cellSize >= 6) {
-    ctx.strokeStyle = 'rgba(0,0,0,0.15)'
+    ctx.strokeStyle = cssColor('--nv-c-df-grid')
     ctx.lineWidth = 1
     for (let x = 0; x <= snap.width; x++) {
       ctx.beginPath()
@@ -91,7 +105,7 @@ export function drawLevel(
   // don't obscure the single-tile glyph overlays sitting on top.
   if (level.footprints && level.footprints.length > 0) {
     for (const fp of level.footprints) {
-      const style = FOOTPRINT_STYLES[fp.kind]
+      const style = footprintStyles[fp.kind]
       if (!style) continue
       const lx1 = fp.x1 - snap.origin.x
       const ly1 = fp.y1 - snap.origin.y
@@ -127,7 +141,7 @@ export function drawLevel(
   // Furniture overlays (foreground layer). Glyphs need room to read, so
   // skip them when zoomed too far out.
   if (cellSize >= 8) {
-    ctx.fillStyle = '#fff'
+    ctx.fillStyle = cssColor('--nv-c-df-glyph')
     ctx.font = `${cellSize - 2}px monospace`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'

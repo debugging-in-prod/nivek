@@ -159,14 +159,14 @@ onMounted(load)
 
 <style scoped>
 .title {
-  border-bottom: 2px solid grey;
+  border-bottom: 2px solid var(--nv-c-gray);
 }
 .note {
   font-size: 0.9rem;
   opacity: 0.85;
 }
 .error {
-  color: #e5484d;
+  color: var(--nv-c-error);
 }
 .saved {
   font-size: 0.75rem;
@@ -203,7 +203,7 @@ onMounted(load)
 }
 .form-control {
   background-color: unset;
-  border: 1px solid gray;
+  border: 1px solid var(--nv-c-gray);
   border-radius: 6px;
   color: unset;
   width: 100%;
@@ -217,7 +217,7 @@ select.form-control option {
   margin-top: 0.25rem;
 }
 .badge {
-  border: 1px solid gray;
+  border: 1px solid var(--nv-c-gray);
   border-radius: 6px;
   padding: 0.1rem 0.4rem;
   font-size: 0.7rem;

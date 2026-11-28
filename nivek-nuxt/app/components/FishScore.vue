@@ -140,10 +140,10 @@ onMounted(() => {
 
 <style scoped>
 .title {
-  border-bottom: 2px solid grey;
+  border-bottom: 2px solid var(--nv-c-gray);
 }
 .fisher-card:hover {
-  background-color: rgb(100, 100, 100);
+  background-color: var(--nv-c-gray-646464);
   cursor: pointer;
 }
 .bi-fish::before {
@@ -165,6 +165,6 @@ onMounted(() => {
   --bs-table-color-state: unset;
 }
 .error {
-  color: #e5484d;
+  color: var(--nv-c-error);
 }
 </style>

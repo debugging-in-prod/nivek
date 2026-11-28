@@ -128,7 +128,7 @@ const updatedLabel = computed(() => {
 .active-count {
   font-size: 2rem;
   font-weight: 600;
-  color: hsla(160, 100%, 37%, 1);
+  color: var(--nv-c-green);
   margin-right: 0.5rem;
 }
 .active-label {

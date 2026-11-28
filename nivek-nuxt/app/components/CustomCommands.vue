@@ -291,7 +291,7 @@ onMounted(load)
 
 <style scoped>
 .title {
-  border-bottom: 2px solid grey;
+  border-bottom: 2px solid var(--nv-c-gray);
 }
 .section-label {
   opacity: 0.8;
@@ -302,7 +302,7 @@ onMounted(load)
   opacity: 0.85;
 }
 .error {
-  color: #e5484d;
+  color: var(--nv-c-error);
 }
 label {
   display: block;
@@ -323,7 +323,7 @@ label.inline {
 }
 .form-control {
   background-color: unset;
-  border: 1px solid gray;
+  border: 1px solid var(--nv-c-gray);
   border-radius: 6px;
   color: unset;
   width: 100%;
@@ -333,12 +333,12 @@ select.form-control option {
 }
 .btn.btn-primary {
   background-color: transparent;
-  border: 1px solid gray;
+  border: 1px solid var(--nv-c-gray);
   color: inherit;
 }
 form.mb-3 {
-  border-top: 2px solid gray;
-  border-bottom: 2px solid gray;
+  border-top: 2px solid var(--nv-c-gray);
+  border-bottom: 2px solid var(--nv-c-gray);
 }
 .cmd-list {
   max-height: 520px;
@@ -385,7 +385,7 @@ form.mb-3 {
   margin-top: 0.25rem;
 }
 .badge {
-  border: 1px solid gray;
+  border: 1px solid var(--nv-c-gray);
   border-radius: 6px;
   padding: 0.1rem 0.4rem;
   font-size: 0.7rem;

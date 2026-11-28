@@ -165,11 +165,11 @@ const showCommandNav = computed(() => !!auth.user && route.path === '/')
     color 0.2s;
 }
 .dash-cmd:hover {
-  background-color: hsla(160, 100%, 37%, 0.12);
+  background-color: var(--nv-c-green-a12);
 }
 .dash-cmd.active {
-  color: hsla(160, 100%, 37%, 1);
-  background-color: hsla(160, 100%, 37%, 0.12);
+  color: var(--nv-c-green);
+  background-color: var(--nv-c-green-a12);
 }
 .build-tag {
   margin-top: auto;
