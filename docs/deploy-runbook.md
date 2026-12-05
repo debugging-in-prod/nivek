@@ -148,6 +148,28 @@ docker compose logs --since 5m core-api | grep -E '5xx|SQLSTATE' || echo "clean"
   cause. An unknown `handler_key` only crashes binaries from before #174; on
   the current binary it is logged and skipped (see above).
 
+## Feature rollout: slots / bonus currency
+
+This feature ships as two SQL files plus one deploy, in this exact order. Each
+SQL apply uses steps 1–5 above (backup, apply, restart core-api, restart the
+bot, check the journal).
+
+1. Apply `database/prod-apply-slots.sql` (the three `channel_currency_*`
+   tables only). It's safe at any time, because nothing reads them until the
+   new binary is live.
+2. Merge/deploy the slots PR so core-api and twitch-bot have the `slots` and
+   `balance` handlers and the `/bot/slots/spin` and `/bot/balance` endpoints.
+   Restart twitch-bot (the deploy never restarts it) and confirm a clean boot
+   in `journalctl -u twitch-bot`.
+3. Only after step 2 is verified (the bot is running the new binary), apply
+   `database/prod-apply-slots-commands.sql` (the `!slots` and `!balance` seed
+   rows), then restart core-api and the bot so the bot loads the rows. Before
+   applying, check that no channel has a custom `!slots` or `!balance` command
+   (the global builtin would shadow it); the query is in the file header.
+4. The overlay animation comes in a later, separate overlay PR. Until then the
+   overlay logs `slots` events as an unknown kind and its cursor still
+   advances, which is safe.
+
 ## Automated post-deploy check
 
 `.github/workflows/deploy-prod.yml` ends with a read-only smoke step. It sends

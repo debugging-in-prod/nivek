@@ -111,6 +111,18 @@ INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, 
     ('!cmd', 'builtin', 'cmd', 'mod', 3, 'Manage this channel''s custom commands from chat (broadcaster/mods only). "!cmd add !trigger <response>", "!cmd edit !trigger <response>", "!cmd del !trigger".')
 ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
 
+-- !slots / !balance (per-channel bonus currency). Seeded here for FRESH
+-- databases only: init.sql runs once, when a database is created, so the
+-- binary reading these rows is always one that has the 'slots' and 'balance'
+-- handlers. Production gets the rows from
+-- database/prod-apply-slots-commands.sql, applied only after the new binary is
+-- deployed and the bot restarted. !slots uses the default cooldowns (0 = 5s
+-- global / 15s per user); !balance has an explicit 10s.
+INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, description) VALUES
+    ('!slots',   'builtin', 'slots',   'everyone', 0,  'Spin the slot machine with this channel''s bonus currency (coins by default). By default every chatter starts with 100, a spin costs 10, and 1 in 20 spins pays 200. Wins are announced in chat; other spins only show on the streamer''s overlay. Balances are per channel.'),
+    ('!balance', 'builtin', 'balance', 'everyone', 10, 'Shows how much of this channel''s bonus currency you have. Your first !balance or !slots gives you the starting amount.')
+ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS nivek.channel_command_settings (
     channel_twitch_id VARCHAR(64) NOT NULL,
     command_id        INTEGER NOT NULL REFERENCES nivek.command(id) ON DELETE CASCADE,
@@ -177,6 +189,49 @@ CREATE TABLE IF NOT EXISTS nivek.quote (
     game              TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT quote_channel_number_uk UNIQUE (channel_twitch_id, quote_number)
+);
+
+-- Per-channel bonus currency for !slots / !balance (mirrors
+-- database/prod-apply-slots.sql). A balance is per (channel, chatter) and never
+-- shared across channels; it is created lazily with the starting grant.
+-- CHECK (balance >= 0) is the last line of defence.
+CREATE TABLE IF NOT EXISTS nivek.channel_currency_balance (
+    channel_twitch_id VARCHAR(64) NOT NULL,
+    chatter_twitch_id VARCHAR(64) NOT NULL,
+    chatter_login     VARCHAR(50) NOT NULL DEFAULT '',
+    balance           BIGINT NOT NULL CHECK (balance >= 0),
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT channel_currency_balance_pk PRIMARY KEY (channel_twitch_id, chatter_twitch_id)
+);
+
+-- Append-only audit trail, written in the same transaction as every balance
+-- change ('start_grant', 'slots_bet', 'slots_win'). Deltas sum to the balance.
+CREATE TABLE IF NOT EXISTS nivek.channel_currency_ledger (
+    id                BIGSERIAL PRIMARY KEY,
+    channel_twitch_id VARCHAR(64) NOT NULL,
+    chatter_twitch_id VARCHAR(64) NOT NULL,
+    delta             BIGINT NOT NULL,
+    balance_after     BIGINT NOT NULL,
+    reason            TEXT NOT NULL,
+    spin_id           TEXT NULL,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS channel_currency_ledger_chatter_idx
+  ON nivek.channel_currency_ledger (channel_twitch_id, chatter_twitch_id, created_at);
+
+-- Optional per-channel settings; no row means the Go defaults ('coins', start
+-- 100, bet 10, 1-in-20, payout 200, enabled). slots_odds is N in 1-in-N.
+CREATE TABLE IF NOT EXISTS nivek.channel_currency_settings (
+    channel_twitch_id VARCHAR(64) PRIMARY KEY,
+    unit_name         TEXT    NOT NULL DEFAULT 'coins',
+    start_balance     BIGINT  NOT NULL DEFAULT 100 CHECK (start_balance >= 0),
+    slots_bet         BIGINT  NOT NULL DEFAULT 10  CHECK (slots_bet > 0),
+    slots_odds        INTEGER NOT NULL DEFAULT 20  CHECK (slots_odds >= 2),
+    slots_payout      BIGINT  NOT NULL DEFAULT 200 CHECK (slots_payout >= 0),
+    slots_enabled     BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Migrate the bot's original hardcoded self-promo (previously a Go ticker in

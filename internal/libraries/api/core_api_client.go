@@ -23,6 +23,7 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/hangman"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/promo"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/quote"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/slots"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/stats"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/user"
 )
@@ -93,6 +94,13 @@ type CoreAPIClient interface {
 	// RecordCommandUsage ships a batch of per-channel command-usage counters
 	// (issue #177). Analytics only: callers log and drop on error.
 	RecordCommandUsage(ctx context.Context, counts []stats.UsageCount) error
+
+	// SlotsSpin runs one !slots spin server-side (outcome, ledger and overlay
+	// event all happen in core-api) and returns the result.
+	SlotsSpin(ctx context.Context, req slots.SpinRequest) (slots.SpinResponse, error)
+	// CurrencyBalance returns a chatter's balance in one channel, creating it
+	// with the starting grant on first use.
+	CurrencyBalance(ctx context.Context, req slots.BalanceRequest) (slots.BalanceResponse, error)
 }
 
 type coreAPIClientImpl struct {
@@ -579,6 +587,30 @@ func (c *coreAPIClientImpl) RecordCommandUsage(ctx context.Context, counts []sta
 		return fmt.Errorf("marshal command usage: %w", err)
 	}
 	return c.doCtx(ctx, http.MethodPost, PostBotCommandUsage, "", body, nil)
+}
+
+func (c *coreAPIClientImpl) SlotsSpin(ctx context.Context, req slots.SpinRequest) (slots.SpinResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return slots.SpinResponse{}, fmt.Errorf("marshal slots spin: %w", err)
+	}
+	var resp slots.SpinResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotSlotsSpin, "", body, &resp); err != nil {
+		return slots.SpinResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) CurrencyBalance(ctx context.Context, req slots.BalanceRequest) (slots.BalanceResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return slots.BalanceResponse{}, fmt.Errorf("marshal currency balance: %w", err)
+	}
+	var resp slots.BalanceResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotCurrencyBalance, "", body, &resp); err != nil {
+		return slots.BalanceResponse{}, err
+	}
+	return resp, nil
 }
 
 // do executes a signed request and decodes the JSON response into `out`.

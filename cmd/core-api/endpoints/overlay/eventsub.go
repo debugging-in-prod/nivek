@@ -28,12 +28,13 @@ const maxWebhookBody = 256 << 10
 // The route is public by necessity -- Twitch authenticates by signing the
 // message, not by carrying a session -- so it must stay outside both the JWT
 // middleware and the credentialed CORS policy.
-func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry) echo.HandlerFunc {
-	// Serialises append+push per broadcaster across concurrent deliveries so live
-	// frames reach the outbox in seq order. Shared across all requests to this
-	// handler.
-	ingestLocks := overlayrelay.NewKeyedMutex()
-
+//
+// ingestLocks serialises append+push per broadcaster so live frames reach the
+// outbox in seq order. It must be the same instance every other producer for
+// the same broadcasters uses (the extension and !slots endpoints), or two
+// producers could push seq N+1 before seq N; routes/register.go builds one and
+// hands it to all of them.
+func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
 		if !ok {

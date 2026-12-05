@@ -1,7 +1,9 @@
 # Overlay relay
 
 Delivers Twitch monetisation events — cheers and channel point redemptions — to
-a streamer's overlay application running on their own machine.
+a streamer's overlay application running on their own machine. It also carries
+nivek's own `slots` events (chat slot-machine spins, see
+[Event kinds](#event-kinds)), which come from the bot, not from Twitch.
 
 ## Why a relay at all
 
@@ -75,6 +77,62 @@ The overlay persists `seq` as it processes each event and sends that value as
 **bits are not refundable, so acting on one twice is the failure that cannot be
 undone.** Deduplication happens at ingest too, but the overlay is the last line.
 
+### Event kinds
+
+| `kind` | Produced by | `data` |
+|---|---|---|
+| `cheer` | Twitch EventSub `channel.cheer` | `CheerPayload` |
+| `redemption` | Twitch EventSub `channel.channel_points_custom_reward_redemption.add` | `RedemptionPayload` |
+| `power_up` | Twitch EventSub `channel.custom_power_up_redemption.add` | `PowerUpPayload` |
+| `extension` | `POST /api/overlay/extension` (verified Bits receipt) | `ExtensionPayload` |
+| `slots` | `POST /api/bot/slots/spin` (a `!slots` chat spin, via the bot) | `SlotsPayload` |
+
+The payload structs live in `internal/libraries/overlayrelay/const.go`.
+
+### `slots`
+
+A `!slots` spin in chat. It is **not** a Twitch event: the bot calls core-api's
+HMAC-authenticated `POST /api/bot/slots/spin`, core-api decides the outcome
+(server-side RNG), commits the currency ledger, and only then ingests this event
+into the same durable log and pushes it under the same per-broadcaster lock as
+the EventSub events. Only real spins (`win` / `lose`) produce an event;
+insufficient funds and a disabled machine produce none. The overlay only
+animates the result it is told; it never decides or pays anything.
+
+`id` (`twitch_message_id`) is `slots:<spin_id>`. The `(user_id,
+twitch_message_id)` unique constraint makes the ingest idempotent per spin, so a
+repeated ingest is not stored or pushed twice.
+
+```json
+{"type":"event","event":{"seq":413,"kind":"slots","id":"slots:4f1c…","ts":"…",
+  "data":{"spin_id":"4f1c…","user_id":"12345","user_login":"alice","user_name":"Alice",
+          "result":"win","symbols":["seven","seven","seven"],"bet":10,"payout":200,
+          "new_balance":290,"unit_name":"coins","created_at":"2026-12-05T12:00:00Z"}}}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `spin_id` | string | Unique id of the spin (32 hex chars). |
+| `user_id` | string | Chatter's Twitch user id. |
+| `user_login` | string | Chatter's login. |
+| `user_name` | string | Chatter's display name (falls back to the login). |
+| `result` | string | `"win"` or `"lose"`. |
+| `symbols` | string[3] | Reel symbols from the fixed set `cherry`, `lemon`, `bell`, `star`, `seven`, `bar`. Three identical on a win; never three identical on a loss. Cosmetic: chosen after the outcome. |
+| `bet` | int | Amount debited for the spin. |
+| `payout` | int | Gross amount credited on a win; `0` on a loss. The bet is debited first, so a win's net change is `payout - bet`. |
+| `new_balance` | int | Chatter's balance in this channel after the spin. |
+| `unit_name` | string | The channel's currency name (`coins` by default). |
+| `created_at` | string | When the spin happened, RFC 3339 in UTC. |
+
+The overlay should dedupe on `id` and **ignore `slots` events whose
+`created_at` is more than ~30s old**: they are cosmetic, and a restart that
+replays the backlog should not play a burst of stale spin animations. (Unlike a
+cheer, nothing is lost by skipping one: the currency was already settled
+server-side.) An overlay that doesn't know the kind logs it and still advances
+its cursor, which is safe.
+
+### Client frames
+
 Client may send `{"type":"ping"}` (answered with `pong`) and
 `{"type":"ack","seq":N}` (advisory — the cursor on reconnect is what actually
 determines delivery). The relay pings every 30s to keep NAT state alive.
@@ -126,15 +184,36 @@ registry by device id and lifting the replace-on-mint.
 3. Deploy `core-api`. Confirm the callback is reachable over TLS before creating
    any subscriptions — Twitch verifies it synchronously at creation time.
 
+## Subscriptions
+
+core-api creates the overlay's EventSub subscriptions itself
+(`cmd/core-api/endpoints/overlay/eventsub_subs.go`), on the overlay callback
+and secret, separate from the bot's own subscriptions:
+
+- **On device mint** (`POST /api/overlay/device`), `subscribeOverlayWebhooks`
+  creates the cheer, redemption and power-up subscriptions for that
+  broadcaster (a 409 means it already exists). Revoking the broadcaster's last
+  active device removes them (`unsubscribeOverlayWebhooks`).
+- **On core-api boot**, `ReconcileOverlaySubscriptions` converges Twitch's
+  overlay subscriptions with the broadcasters who hold an active device:
+  missing ones are created, orphans are pruned.
+- Both are no-ops when the overlay EventSub callback/secret are unset.
+
+## Client
+
+The overlay-side client is `RSNivekRelay.gd` in the overlay repo
+(ridiculous-stream-overlay). It dials in, persists the `seq` cursor and sends it
+as `since`, and acts on `cheer`, `power_up` and `extension`. `redemption` frames
+are received (so the cursor advances) but left to the overlay's direct Twitch
+path. Any other kind, including `slots` until the overlay ships its slot
+animation, is logged as unknown and the cursor still advances.
+
 ## Not yet built
 
-- **Subscription creation.** Nothing creates the `channel.cheer` or
-  `channel.channel_points_custom_reward_redemption.add` subscriptions yet; this
-  PR only receives them. That work needs a `twitcheventsub` client configured
-  with the overlay callback and secret, and it needs this endpoint deployed and
-  reachable first.
-- **The Godot client.** The overlay-side addon that dials in, tracks the cursor,
-  and keeps the executed-transaction ledger.
+- **`slots` animation in the overlay.** The event and payload above are live on
+  the nivek side; the overlay change that animates them is a separate PR.
 - Broadcasters authorised before `bits:read` and `channel:read:redemptions` were
   added to the OAuth scope string hold tokens without them and must sign in
-  again. `cmd/eventsub-healthcheck` is the natural place to detect that.
+  again. A 403 from subscription creation is logged and skipped (it heals when
+  they next sign in); `cmd/eventsub-healthcheck` is the natural place to detect
+  it proactively.

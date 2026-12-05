@@ -35,6 +35,9 @@ const (
 	KindRedemption Kind = "redemption"
 	KindPowerUp    Kind = "power_up"
 	KindExtension  Kind = "extension"
+	// KindSlots is a !slots spin result. Produced by core-api's bot spin
+	// endpoint (POST /bot/slots/spin), not by Twitch EventSub.
+	KindSlots Kind = "slots"
 )
 
 // Device is one registered overlay client. Token holds sha256(token) hex; the
@@ -126,6 +129,34 @@ type ExtensionPayload struct {
 	ProductSKU  string `json:"product_sku"`
 	ProductName string `json:"product_name,omitempty"`
 }
+
+// SlotsPayload is a !slots spin the overlay animates. The outcome is already
+// decided and paid server-side; the overlay only shows it. This is a contract
+// with the overlay client: keep the field names stable.
+//
+// Result is "win" or "lose". Symbols holds three ids from the fixed set
+// cherry, lemon, bell, star, seven, bar (three identical on a win, never three
+// identical on a loss). Payout is the gross amount credited on a win (0 on a
+// loss); the bet was debited first, so the net change on a win is
+// payout - bet. CreatedAt is RFC 3339 in UTC.
+type SlotsPayload struct {
+	SpinID     string   `json:"spin_id"`
+	UserID     string   `json:"user_id"`
+	UserLogin  string   `json:"user_login"`
+	UserName   string   `json:"user_name"`
+	Result     string   `json:"result"`
+	Symbols    []string `json:"symbols"`
+	Bet        int64    `json:"bet"`
+	Payout     int64    `json:"payout"`
+	NewBalance int64    `json:"new_balance"`
+	UnitName   string   `json:"unit_name"`
+	CreatedAt  string   `json:"created_at"`
+}
+
+// SlotsMessageIDPrefix namespaces a spin's id in overlay_event.twitch_message_id
+// ("slots:<spin_id>"), so the existing (user_id, twitch_message_id) unique
+// constraint makes the ingest idempotent per spin.
+const SlotsMessageIDPrefix = "slots:"
 
 // Wire protocol, overlay <-> relay.
 
