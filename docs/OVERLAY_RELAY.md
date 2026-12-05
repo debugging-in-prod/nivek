@@ -96,8 +96,13 @@ HMAC-authenticated `POST /api/bot/slots/spin`, core-api decides the outcome
 (server-side RNG), commits the currency ledger, and only then ingests this event
 into the same durable log and pushes it under the same per-broadcaster lock as
 the EventSub events. Only real spins (`win` / `lose`) produce an event;
-insufficient funds and a disabled machine produce none. The overlay only
-animates the result it is told; it never decides or pays anything.
+insufficient funds and a disabled machine produce none. Like the EventSub
+subscriptions, the event is only written for broadcasters with an active
+(non-revoked) overlay device; if that lookup fails, the event is written
+anyway. The spin and its event are finished even if the bot has already
+given up on the request, so a committed spin always gets its event. The
+overlay only animates the result it is told; it never decides or pays
+anything.
 
 `id` (`twitch_message_id`) is `slots:<spin_id>`. The `(user_id,
 twitch_message_id)` unique constraint makes the ingest idempotent per spin, so a

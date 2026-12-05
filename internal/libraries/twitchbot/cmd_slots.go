@@ -28,6 +28,11 @@ var slotsAPITimeout = 5 * time.Second
 // one short line. Dispatch, and therefore the central cooldown gate
 // (commandAllowed, 5s global / 15s per user by default), happens in
 // handleWebhookMessage before this runs.
+//
+// Never retry a spin. A timeout does not mean the spin failed: core-api
+// finishes it (debit and overlay event) even after the bot hangs up, so a
+// retry would debit twice. A timed-out spin stays silent, and its late result
+// is never read.
 func (b *Bot) handleSlotsCommand(message *chatMessageEvent) {
 	if b.coreAPI == nil || message.BroadcasterUserId == "" || message.ChatterUserId == "" {
 		return

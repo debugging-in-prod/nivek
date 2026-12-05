@@ -15,8 +15,9 @@ import (
 )
 
 // slotsRequestTimeout bounds the spin/balance transaction. The bot gives up
-// earlier (its own timeout), but the server side must not hold a row lock
-// forever either.
+// on its own timeout, but the server side must not hold a row lock forever
+// either. For a spin this bound is not tied to the bot's request: see
+// postSlotsSpinHandler.
 const slotsRequestTimeout = 5 * time.Second
 
 // slotsService is the part of slots.NivekSlotsService the endpoints use.
@@ -28,6 +29,7 @@ type slotsService interface {
 // overlayIngester is the part of overlayrelay.Service the spin endpoint uses.
 type overlayIngester interface {
 	Ingest(in overlayrelay.Incoming) (overlayrelay.Event, bool, error)
+	HasActiveDevice(broadcasterTwitchID string) (bool, error)
 }
 
 // overlayPusher is the part of *overlayrelay.Registry the spin endpoint uses.
@@ -56,7 +58,12 @@ func postSlotsSpinHandler(svc slotsService, relay overlayIngester, registry over
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 		}
 
-		ctx, cancel := context.WithTimeout(c.Request().Context(), slotsRequestTimeout)
+		// Spin and the overlay emit run on a context detached from the
+		// request. The bot gives up after its own timeout and hangs up; if that
+		// cancelled Spin around commit, the debit could land while Spin still
+		// returned an error, and the spin's overlay event would never be
+		// written. The work is still bounded by slotsRequestTimeout.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request().Context()), slotsRequestTimeout)
 		defer cancel()
 
 		// The ledger transaction commits inside Spin, before anything touches
@@ -80,7 +87,14 @@ func postSlotsSpinHandler(svc slotsService, relay overlayIngester, registry over
 // emitSlotsEvent appends the spin to the broadcaster's overlay log and pushes
 // it to a live overlay, holding the shared per-broadcaster ingest lock across
 // both (same as the EventSub handler). Push never blocks. Errors are logged,
-// never returned: the spin is already committed.
+// never returned: the spin is already committed. It takes no context: nothing
+// here is tied to the bot's request (see postSlotsSpinHandler).
+//
+// Only broadcasters with an active overlay device get the event, the same
+// gate the overlay EventSub subscriptions use. Without it, every spin in a
+// channel with no overlay would leave a row that a later-provisioned overlay
+// would replay as a backlog of stale spins. A failed device lookup fails open:
+// an unused row is better than dropping a paid spin's event.
 //
 // It is idempotent per spin: the message id is "slots:<spin_id>", and the
 // overlay_event (user_id, twitch_message_id) unique constraint turns a repeat
@@ -97,6 +111,13 @@ func emitSlotsEvent(relay overlayIngester, registry overlayPusher, ingestLocks *
 		BroadcasterUserID: req.ChannelTwitchID,
 		Kind:              overlayrelay.KindSlots,
 		Payload:           payload,
+	}
+
+	hasDevice, err := relay.HasActiveDevice(incoming.BroadcasterUserID)
+	if err != nil {
+		logger.Warnf("[Slots] active-device check for spin %s failed, emitting anyway: %v", res.SpinID, err)
+	} else if !hasDevice {
+		return
 	}
 
 	unlock := ingestLocks.Lock(incoming.BroadcasterUserID)
