@@ -2,7 +2,10 @@ package twitchbot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,6 +126,76 @@ func TestSlotsSilentOutcomes(t *testing.T) {
 				t.Fatalf("spin calls = %d, want 1", s)
 			}
 		})
+	}
+}
+
+// TestSlotsErrorWithResultIsIgnored: whatever comes back alongside an error
+// (a timeout included) is never acted on. One call, no retry, no reply.
+func TestSlotsErrorWithResultIsIgnored(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{context.DeadlineExceeded, context.Canceled, errors.New("core-api: status 500")} {
+		b, fake, _ := slotsBot(t)
+		fake.spin, fake.err = winResponse(), err
+		b.handleWebhookMessage(chatEvent("m1", "42", "alice", "!slots", false))
+		if got := drainSays(b); len(got) != 0 {
+			t.Fatalf("%v: must be silent, got %q", err, got)
+		}
+		if s, _ := fake.calls(); s != 1 {
+			t.Fatalf("%v: spin calls = %d, want exactly 1 (never retry a spin)", err, s)
+		}
+	}
+}
+
+// TestSlotsTimeoutNoRetryLateWinIgnored drives the real core-api client
+// against a server that commits a winning spin only after the bot's timeout.
+// The bot must give up silently, never re-send the spin, and never post the
+// late win. Not parallel: it shortens the package-level slotsAPITimeout, and
+// parallel tests only start once the sequential ones are done.
+func TestSlotsTimeoutNoRetryLateWinIgnored(t *testing.T) {
+	old := slotsAPITimeout
+	slotsAPITimeout = 50 * time.Millisecond
+	t.Cleanup(func() { slotsAPITimeout = old })
+
+	const keyHex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	var hits atomic.Int32
+	release := make(chan struct{})
+	served := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(served)
+		hits.Add(1)
+		<-release // the spin "commits" after the bot has hung up
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(winResponse())
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := api.NewCoreAPIClient(srv.URL, keyHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	b, _ := dispatchBot(&calls)
+	b.coreAPI = client
+	b.addTestCommand(slotsTrigger, builtinRegistry["slots"], 0)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		b.handleWebhookMessage(chatEvent("m1", "42", "alice", "!slots", false))
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not give up after slotsAPITimeout")
+	}
+
+	close(release)
+	<-served
+	if got := drainSays(b); len(got) != 0 {
+		t.Fatalf("timed-out spin must be silent (late win ignored), got %q", got)
+	}
+	if n := hits.Load(); n != 1 {
+		t.Fatalf("spin requests = %d, want exactly 1 (no retry)", n)
 	}
 }
 
