@@ -14,11 +14,15 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   ledger (`nivek.channel_currency_ledger`) and optional per-channel settings
   (`nivek.channel_currency_settings`). Defaults: `coins`, start 100, bet 10,
   1-in-20 win, payout 200, enabled.
-- `!slots`: server-side spin (crypto/rand) with the bet debited atomically.
-  Only wins reply in chat. Win and lose spins are relayed to the overlay as the
-  `slots` event kind (payload contract in
+- `!slots` / `!slots <amount>`: server-side spin (crypto/rand) with the bet
+  debited atomically. A custom bet is 1 up to the chatter's balance; a win pays
+  the channel's payout/bet ratio times the bet (20x by default). Wins reply in
+  chat, and so does a spin the chatter can't afford (with a hint to bet less or
+  `!refill`); losses stay silent. Win and lose spins are relayed to the overlay
+  as the `slots` event kind (payload contract in
   [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#slots)).
 - `!balance`: replies with the chatter's balance.
+- `!refill`: grants 100 only when the chatter's balance is exactly 0.
 - Deploy order: [docs/deploy-runbook.md](docs/deploy-runbook.md#feature-rollout-slots--bonus-currency).
 
 **Follow-ups:**

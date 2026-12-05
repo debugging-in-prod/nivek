@@ -123,8 +123,8 @@ repeated ingest is not stored or pushed twice.
 | `user_name` | string | Chatter's display name (falls back to the login). |
 | `result` | string | `"win"` or `"lose"`. |
 | `symbols` | string[3] | Reel symbols from the fixed set `cherry`, `lemon`, `bell`, `star`, `seven`, `bar`. Three identical on a win; never three identical on a loss. Cosmetic: chosen after the outcome. |
-| `bet` | int | Amount debited for the spin. |
-| `payout` | int | Gross amount credited on a win; `0` on a loss. The bet is debited first, so a win's net change is `payout - bet`. |
+| `bet` | int | Amount debited for the spin: the channel's default bet, or the chatter's custom bet from `!slots <amount>`. |
+| `payout` | int | Gross amount credited on a win; `0` on a loss. It scales with the bet (`bet * slots_payout / slots_bet`, 20x the bet by default). The bet is debited first, so a win's net change is `payout - bet`. |
 | `new_balance` | int | Chatter's balance in this channel after the spin. |
 | `unit_name` | string | The channel's currency name (`coins` by default). |
 | `created_at` | string | When the spin happened, RFC 3339 in UTC. |

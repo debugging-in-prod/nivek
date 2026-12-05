@@ -123,6 +123,14 @@ INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, 
     ('!balance', 'builtin', 'balance', 'everyone', 10, 'Shows how much of this channel''s bonus currency you have. Your first !balance or !slots gives you the starting amount.')
 ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
 
+-- !refill: grants 100 of the channel's currency only at a balance of exactly
+-- 0. Same fresh-database-only reasoning as above; production gets the row from
+-- database/prod-apply-slots-refill.sql, applied only after the new binary is
+-- deployed and the bot restarted.
+INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, description) VALUES
+    ('!refill', 'builtin', 'refill', 'everyone', 10, 'Out of this channel''s bonus currency? !refill gives you 100 more, but only when your balance is exactly 0. Balances are per channel.')
+ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS nivek.channel_command_settings (
     channel_twitch_id VARCHAR(64) NOT NULL,
     command_id        INTEGER NOT NULL REFERENCES nivek.command(id) ON DELETE CASCADE,
@@ -206,7 +214,8 @@ CREATE TABLE IF NOT EXISTS nivek.channel_currency_balance (
 );
 
 -- Append-only audit trail, written in the same transaction as every balance
--- change ('start_grant', 'slots_bet', 'slots_win'). Deltas sum to the balance.
+-- change ('start_grant', 'slots_bet', 'slots_win', 'slots_refill'). Deltas sum
+-- to the balance.
 CREATE TABLE IF NOT EXISTS nivek.channel_currency_ledger (
     id                BIGSERIAL PRIMARY KEY,
     channel_twitch_id VARCHAR(64) NOT NULL,

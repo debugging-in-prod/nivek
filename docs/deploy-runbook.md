@@ -170,6 +170,21 @@ bot, check the journal).
    overlay logs `slots` events as an unknown kind and its cursor still
    advances, which is safe.
 
+### Follow-up: `!refill` and custom `!slots <amount>` bets
+
+No schema change (the new ledger reason `slots_refill` fits the existing
+unconstrained `reason` column). One seed row, applied in this order:
+
+1. Merge/deploy the PR so core-api has `POST /bot/slots/refill` and custom bets,
+   and the bot has the `refill` handler. Restart core-api (wait for healthy),
+   then restart twitch-bot, and confirm a clean boot in `journalctl -u twitch-bot`.
+   Custom bets and the new `!slots` replies work from here on; `!refill`
+   stays inactive until its row exists.
+2. Only after step 1 is verified, apply `database/prod-apply-slots-refill.sql`
+   (the `!refill` seed row), then restart core-api and the bot so the bot
+   loads it. Before applying, check that no channel has a custom `!refill`
+   (the query is in the file header).
+
 ## Automated post-deploy check
 
 `.github/workflows/deploy-prod.yml` ends with a read-only smoke step. It sends
