@@ -40,11 +40,11 @@ type extensionRequest struct {
 // Public by necessity: the caller is a viewer's browser holding a Twitch-issued
 // token, not a dashboard session. It stays outside the JWT middleware; CORS for
 // the extension origin is opened in the server setup.
-func NewExtensionEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry) echo.HandlerFunc {
-	// Serialises append+push per broadcaster so live frames reach the outbox in
-	// seq order, exactly as the eventsub handler does. Shared across requests.
-	ingestLocks := overlayrelay.NewKeyedMutex()
-
+//
+// ingestLocks is the shared per-broadcaster append+push lock (see
+// NewEventSubEndpoint); routes/register.go passes the same instance to every
+// overlay event producer.
+func NewExtensionEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
 		if !ok {

@@ -30,6 +30,11 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// overlay route must be handed the same instance.
 	overlayRelay := overlayrelay.NewService(svc)
 	overlayRegistry := overlayrelay.NewRegistry()
+	// One per-broadcaster append+push lock for every overlay event producer
+	// (EventSub webhook, Bits extension, !slots spins). Separate locks per
+	// producer would let two of them push seq N+1 before seq N for the same
+	// broadcaster, and the overlay's cursor would then skip seq N.
+	overlayIngestLocks := overlayrelay.NewKeyedMutex()
 
 	e.GET(apilib.HelloWorld, endpoints.NewIndexEndpoint(svc))
 
@@ -98,11 +103,11 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// Public: Twitch authenticates by signing the message, not by session, so
 	// this route stays outside the JWT middleware and the credentialed CORS
 	// policy.
-	e.POST(apilib.PostOverlayEventSub, overlay.NewEventSubEndpoint(svc, overlayRelay, overlayRegistry))
+	e.POST(apilib.PostOverlayEventSub, overlay.NewEventSubEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks))
 	// Public: the caller is a viewer's browser posting a Twitch-signed Bits
 	// receipt, not a session. Its cross-origin browser POST needs the extension
 	// origin allowed in the CORS policy (opened in main.go when configured).
-	e.POST(apilib.PostOverlayExtension, overlay.NewExtensionEndpoint(svc, overlayRelay, overlayRegistry))
+	e.POST(apilib.PostOverlayExtension, overlay.NewExtensionEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks))
 	// Authenticated by device token inside the websocket handshake rather than
 	// by session cookie: the client is a desktop app, and this keeps the
 	// credential out of proxy access logs.
@@ -142,4 +147,8 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.POST(apilib.PostBotQuoteAdd, bot.NewPostQuoteAddEndpoint(svc), botAuth)
 	e.POST(apilib.PostBotQuoteDelete, bot.NewPostQuoteDeleteEndpoint(svc), botAuth)
 	e.POST(apilib.PostBotCommandUsage, bot.NewPostCommandUsageEndpoint(svc), botAuth)
+	// !slots / !balance. The spin also relays win/lose to the broadcaster's
+	// overlay, so it shares the overlay relay, registry and ingest lock.
+	e.POST(apilib.PostBotSlotsSpin, bot.NewPostSlotsSpinEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
+	e.POST(apilib.PostBotCurrencyBalance, bot.NewPostCurrencyBalanceEndpoint(svc), botAuth)
 }
