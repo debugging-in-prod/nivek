@@ -29,12 +29,29 @@ type fakeSlotsService struct {
 	balance slots.BalanceResult
 	err     error
 	spins   int
+
+	// duringSpin, if set, runs inside Spin before the "commit", e.g. to
+	// cancel the HTTP request the way a bot hanging up does.
+	duringSpin func()
+	// spinCtxErr / spinHadDeadline record the context Spin saw at commit.
+	spinCtxErr      error
+	spinHadDeadline bool
 }
 
-func (f *fakeSlotsService) Spin(_ context.Context, _, _, _, _ string) (slots.SpinResult, error) {
+// Spin behaves like the real one for context purposes: the ledger write goes
+// through the context, so a cancelled context fails the transaction.
+func (f *fakeSlotsService) Spin(ctx context.Context, _, _, _, _ string) (slots.SpinResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.spins++
+	if f.duringSpin != nil {
+		f.duringSpin()
+	}
+	f.spinCtxErr = ctx.Err()
+	_, f.spinHadDeadline = ctx.Deadline()
+	if f.spinCtxErr != nil {
+		return slots.SpinResult{}, f.spinCtxErr
+	}
 	return f.result, f.err
 }
 
@@ -44,11 +61,26 @@ func (f *fakeSlotsService) Balance(_ context.Context, _, _, _ string) (slots.Bal
 
 // fakeRelay dedupes on twitch_message_id like the overlay_event unique
 // constraint does.
+// By default the broadcaster has an active overlay device.
 type fakeRelay struct {
 	mu      sync.Mutex
 	seen    map[string]bool
 	ingests []overlayrelay.Incoming
 	err     error
+
+	noDevice     bool
+	deviceErr    error
+	deviceChecks []string
+}
+
+func (f *fakeRelay) HasActiveDevice(broadcasterTwitchID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deviceChecks = append(f.deviceChecks, broadcasterTwitchID)
+	if f.deviceErr != nil {
+		return false, f.deviceErr
+	}
+	return !f.noDevice, nil
 }
 
 func (f *fakeRelay) Ingest(in overlayrelay.Incoming) (overlayrelay.Event, bool, error) {
@@ -262,6 +294,109 @@ func TestEmitSlotsEventIdempotent(t *testing.T) {
 	if len(pusher.frames) != 1 {
 		t.Fatalf("pushes = %d, want 1 (the repeat is isNew=false)", len(pusher.frames))
 	}
+}
+
+// serveCtx is serve with a caller-controlled request context.
+func serveCtx(ctx context.Context, h echo.HandlerFunc, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)).WithContext(ctx)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	_ = h(echo.New().NewContext(req, rec))
+	return rec
+}
+
+// TestSlotsSpinSurvivesClientHangup: the bot gives up after its own timeout.
+// A spin that is committing when that happens must still commit, emit its
+// overlay event, and produce the result. Before the fix the request
+// cancellation reached Spin, the handler returned 500, and the event was lost.
+func TestSlotsSpinSurvivesClientHangup(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(cancel context.CancelFunc, svc *fakeSlotsService){
+		// The bot hung up before core-api got to Spin.
+		"cancelled before spin": func(cancel context.CancelFunc, _ *fakeSlotsService) { cancel() },
+		// The bot hung up while the spin transaction was running.
+		"cancelled during spin": func(cancel context.CancelFunc, svc *fakeSlotsService) { svc.duringSpin = cancel },
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res := spinResult(slots.StatusWin)
+			svc := &fakeSlotsService{result: res}
+			relay, pusher := &fakeRelay{}, &fakePusher{}
+			h := postSlotsSpinHandler(svc, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger())
+
+			reqCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			setup(cancel, svc)
+
+			rec := serveCtx(reqCtx, h, spinBody)
+			if reqCtx.Err() == nil {
+				t.Fatal("test setup: request context was never cancelled")
+			}
+			if svc.spins != 1 {
+				t.Fatalf("spins = %d, want exactly 1", svc.spins)
+			}
+			if svc.spinCtxErr != nil {
+				t.Fatalf("Spin saw a cancelled context (%v); it must be detached from the request", svc.spinCtxErr)
+			}
+			if !svc.spinHadDeadline {
+				t.Fatal("detached Spin context must still be bounded by a deadline")
+			}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d, want 200 for a committed spin: %s", rec.Code, rec.Body)
+			}
+			var got slots.SpinResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != slots.StatusWin || got.SpinID != res.SpinID || got.NewBalance != res.NewBalance {
+				t.Fatalf("response = %+v", got)
+			}
+			if len(relay.ingests) != 1 || relay.ingests[0].TwitchMessageID != "slots:"+res.SpinID {
+				t.Fatalf("ingests = %+v, want the committed spin's event", relay.ingests)
+			}
+			if len(pusher.frames) != 1 {
+				t.Fatalf("pushes = %d, want 1", len(pusher.frames))
+			}
+		})
+	}
+}
+
+func TestSlotsSpinOverlayGatedOnActiveDevice(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no device: no row, no push, result still returned", func(t *testing.T) {
+		t.Parallel()
+		svc := &fakeSlotsService{result: spinResult(slots.StatusLose)}
+		relay, pusher := &fakeRelay{noDevice: true}, &fakePusher{}
+		h := postSlotsSpinHandler(svc, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger())
+
+		rec := serve(h, http.MethodPost, "/", spinBody)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d", rec.Code)
+		}
+		if len(relay.deviceChecks) != 1 || relay.deviceChecks[0] != "9" {
+			t.Fatalf("device checks = %v, want [9]", relay.deviceChecks)
+		}
+		if len(relay.ingests) != 0 || len(pusher.frames) != 0 {
+			t.Fatalf("no-device channel got overlay traffic: ingests=%d pushes=%d", len(relay.ingests), len(pusher.frames))
+		}
+	})
+
+	t.Run("lookup error fails open", func(t *testing.T) {
+		t.Parallel()
+		svc := &fakeSlotsService{result: spinResult(slots.StatusWin)}
+		relay, pusher := &fakeRelay{deviceErr: errors.New("db blip")}, &fakePusher{}
+		h := postSlotsSpinHandler(svc, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger())
+
+		rec := serve(h, http.MethodPost, "/", spinBody)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d", rec.Code)
+		}
+		if len(relay.ingests) != 1 || len(pusher.frames) != 1 {
+			t.Fatalf("device-lookup error must not drop the event: ingests=%d pushes=%d", len(relay.ingests), len(pusher.frames))
+		}
+	})
 }
 
 func TestSlotsPayloadFallsBackToLoginForName(t *testing.T) {
