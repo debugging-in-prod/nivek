@@ -6,8 +6,9 @@ import (
 	"unicode/utf8"
 )
 
-// ErrInvalidRequest is wrapped by ValidateSpinRequest / ValidateBalanceRequest;
-// the message after it is safe to return to the bot in a 400 body.
+// ErrInvalidRequest is wrapped by ValidateSpinRequest, ValidateBalanceRequest,
+// ValidateRefillRequest and a Spin with an out-of-range bet; the message after
+// it is safe to return to the bot in a 400 body.
 var ErrInvalidRequest = errors.New("invalid request")
 
 // ResolveSettings turns a stored settings row (or none) into the settings a
@@ -65,12 +66,31 @@ func ValidateSpinRequest(r SpinRequest) error {
 	if len(r.ChannelLogin) > MaxLoginLen {
 		return invalid("channel_login too long")
 	}
+	if r.Bet != nil {
+		if err := validateBet(*r.Bet); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // ValidateBalanceRequest checks the identity fields of a balance read.
 func ValidateBalanceRequest(r BalanceRequest) error {
 	return validateIdentity(r.ChannelTwitchID, r.ChatterTwitchID, r.ChatterLogin)
+}
+
+// ValidateRefillRequest checks the identity fields of a refill.
+func ValidateRefillRequest(r RefillRequest) error {
+	return validateIdentity(r.ChannelTwitchID, r.ChatterTwitchID, r.ChatterLogin)
+}
+
+// validateBet checks an explicit custom bet: 1..MaxAmount. Whether the chatter
+// can afford it is decided inside the spin transaction, not here.
+func validateBet(bet int64) error {
+	if bet < 1 || bet > MaxAmount {
+		return invalid("bet out of range")
+	}
+	return nil
 }
 
 func validateIdentity(channelID, chatterID, chatterLogin string) error {

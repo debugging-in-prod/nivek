@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -144,7 +145,7 @@ func TestSpinWin(t *testing.T) {
 	r := &scriptRoller{script: []int{0, 4}}
 	svc := testService(store, r)
 
-	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "Alice")
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "Alice", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +187,7 @@ func TestSpinLose(t *testing.T) {
 	r := &scriptRoller{script: []int{7, 0, 1, 2}}
 	svc := testService(store, r)
 
-	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "")
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +266,7 @@ func TestSpinInsufficientFundsNoDebitNoRoll(t *testing.T) {
 	r := &scriptRoller{script: []int{0}}
 	svc := testService(store, r)
 
-	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "Alice")
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "Alice", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +299,7 @@ func TestLazyGrantExactlyOnce(t *testing.T) {
 			t.Fatalf("balance = %+v", b)
 		}
 	}
-	if _, err := svc.Spin(ctx, "c1", "u1", "alice", ""); err != nil {
+	if _, err := svc.Spin(ctx, "c1", "u1", "alice", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	grants := 0
@@ -321,11 +322,11 @@ func TestPerChannelIsolation(t *testing.T) {
 	svc := testService(store, r)
 	ctx := context.Background()
 
-	r1, err := svc.Spin(ctx, "c1", "u1", "alice", "")
+	r1, err := svc.Spin(ctx, "c1", "u1", "alice", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r2, err := svc.Spin(ctx, "c2", "u1", "alice", "")
+	r2, err := svc.Spin(ctx, "c2", "u1", "alice", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +350,7 @@ func TestSpinDisabled(t *testing.T) {
 	r := &scriptRoller{}
 	svc := testService(store, r)
 
-	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "")
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +372,7 @@ func TestSpinRollsBackOnLedgerError(t *testing.T) {
 	store.txErr = errors.New("boom")
 	svc := testService(store, &scriptRoller{script: []int{0}})
 
-	if _, err := svc.Spin(context.Background(), "c1", "u1", "alice", ""); err == nil {
+	if _, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", 0); err == nil {
 		t.Fatal("expected error")
 	}
 	if b, _ := store.balance("c1", "u1"); b != 50 {
@@ -419,7 +420,7 @@ func TestSpinUsesClampedSettings(t *testing.T) {
 	// or guaranteed spins.
 	store.settings["c1"] = Settings{UnitName: "", StartBalance: 100, SlotsBet: 0, SlotsOdds: 1, SlotsPayout: 200, SlotsEnabled: true}
 	svc := testService(store, &scriptRoller{script: []int{3, 0, 1, 2}})
-	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "")
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +440,7 @@ func TestConcurrentSpinsNeverNegative(t *testing.T) {
 	for range 64 {
 		wg.Go(func() {
 			for range 10 {
-				res, err := svc.Spin(ctx, "c1", "u1", "alice", "")
+				res, err := svc.Spin(ctx, "c1", "u1", "alice", "", 0)
 				if err != nil {
 					t.Error(err)
 					return
@@ -497,5 +498,325 @@ func TestValidateRequests(t *testing.T) {
 	}
 	if err := ValidateBalanceRequest(BalanceRequest{ChannelTwitchID: "1", ChatterTwitchID: "2"}); !errors.Is(err, ErrInvalidRequest) {
 		t.Errorf("balance without login: %v", err)
+	}
+	if err := ValidateRefillRequest(RefillRequest{ChannelTwitchID: "1", ChatterTwitchID: "2"}); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("refill without login: %v", err)
+	}
+	if err := ValidateRefillRequest(RefillRequest{ChannelTwitchID: "1", ChatterTwitchID: "2", ChatterLogin: "a"}); err != nil {
+		t.Errorf("valid refill: %v", err)
+	}
+}
+
+func i64(v int64) *int64 { return &v }
+
+func TestValidateSpinBet(t *testing.T) {
+	t.Parallel()
+	base := SpinRequest{ChannelTwitchID: "1", ChatterTwitchID: "2", ChatterLogin: "a"}
+	for _, bet := range []*int64{nil, i64(1), i64(10), i64(MaxAmount)} {
+		r := base
+		r.Bet = bet
+		if err := ValidateSpinRequest(r); err != nil {
+			t.Errorf("bet %v: %v", bet, err)
+		}
+	}
+	for _, bet := range []int64{0, -1, -50, MaxAmount + 1, math.MaxInt64, math.MinInt64} {
+		r := base
+		r.Bet = i64(bet)
+		if err := ValidateSpinRequest(r); !errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("bet %d: err = %v, want ErrInvalidRequest", bet, err)
+		}
+	}
+}
+
+func TestSpinCustomBetWinPays20x(t *testing.T) {
+	t.Parallel()
+	for _, bet := range []int64{1, 7, 50, 100} {
+		t.Run(fmt.Sprint(bet), func(t *testing.T) {
+			t.Parallel()
+			store := newFakeStore()
+			// Outcome roll 0 => win (1-in-20); then symbol 2 => bell.
+			svc := testService(store, &scriptRoller{script: []int{0, 2}})
+
+			res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", bet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantBal := 100 - bet + 20*bet
+			if res.Status != StatusWin || res.Bet != bet || res.Payout != 20*bet || res.NewBalance != wantBal {
+				t.Fatalf("bet %d: %+v, want win, payout %d, balance %d", bet, res, 20*bet, wantBal)
+			}
+			if res.DefaultBet != DefaultBet || res.RefillAmount != DefaultRefill {
+				t.Fatalf("bet %d: default bet/refill = %d/%d", bet, res.DefaultBet, res.RefillAmount)
+			}
+			led := store.ledgerFor("c1", "u1")
+			if len(led) != 3 || led[1].Delta != -bet || led[2].Delta != 20*bet {
+				t.Fatalf("bet %d: ledger = %+v", bet, led)
+			}
+		})
+	}
+}
+
+func TestSpinCustomBetLoseDebitsBet(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	svc := testService(store, &scriptRoller{script: []int{5, 0, 1, 2}})
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusLose || res.Bet != 7 || res.Payout != 0 || res.NewBalance != 93 {
+		t.Fatalf("lose = %+v, want bet 7, balance 93", res)
+	}
+}
+
+func TestSpinOmittedBetUsesChannelDefault(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.settings["c1"] = Settings{UnitName: "beans", StartBalance: 100, SlotsBet: 4, SlotsOdds: 20, SlotsPayout: 80, SlotsEnabled: true}
+	svc := testService(store, &scriptRoller{script: []int{5, 0, 1, 2}})
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Bet != 4 || res.DefaultBet != 4 || res.NewBalance != 96 || res.UnitName != "beans" {
+		t.Fatalf("default-bet spin = %+v, want bet 4 from settings", res)
+	}
+}
+
+func TestSpinBetEqualToBalanceAllowed(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.balances[key("c1", "u1")] = 4
+	svc := testService(store, &scriptRoller{script: []int{5, 0, 1, 2}})
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusLose || res.NewBalance != 0 {
+		t.Fatalf("all-in = %+v, want lose to 0", res)
+	}
+}
+
+func TestSpinCustomBetOverBalanceInsufficient(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.balances[key("c1", "u1")] = 5
+	r := &scriptRoller{script: []int{0}}
+	svc := testService(store, r)
+
+	res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusInsufficientFunds || res.Bet != 6 || res.NewBalance != 5 || res.IsSpin() || res.SpinID != "" {
+		t.Fatalf("over-balance = %+v, want insufficient with bet 6 and balance 5", res)
+	}
+	if r.count() != 0 {
+		t.Fatalf("rolled %d times; want none", r.count())
+	}
+	if b, _ := store.balance("c1", "u1"); b != 5 || len(store.ledgerFor("c1", "u1")) != 0 {
+		t.Fatalf("balance %d / ledger changed", b)
+	}
+}
+
+func TestSpinZeroBalanceInsufficient(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.balances[key("c1", "u1")] = 0
+	svc := testService(store, &scriptRoller{})
+	for _, bet := range []int64{0, 1} {
+		res, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", bet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != StatusInsufficientFunds || res.NewBalance != 0 || res.DefaultBet != DefaultBet || res.RefillAmount != DefaultRefill {
+			t.Fatalf("bet %d at 0 = %+v", bet, res)
+		}
+	}
+}
+
+func TestSpinRejectsOutOfRangeBet(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	r := &scriptRoller{}
+	svc := testService(store, r)
+	for _, bet := range []int64{-1, -100, MaxAmount + 1} {
+		if _, err := svc.Spin(context.Background(), "c1", "u1", "alice", "", bet); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("bet %d: err = %v, want ErrInvalidRequest", bet, err)
+		}
+	}
+	if _, ok := store.balance("c1", "u1"); ok || r.count() != 0 {
+		t.Fatal("rejected bet touched the store or rolled")
+	}
+}
+
+func TestWinPayout(t *testing.T) {
+	t.Parallel()
+	def := DefaultSettings()
+	cases := []struct {
+		bet  int64
+		s    Settings
+		want int64
+	}{
+		{10, def, 200},
+		{7, def, 140},
+		{50, def, 1000},
+		{1, def, 20},
+		{MaxAmount, def, 20 * MaxAmount},
+		// Non-integer ratio: the default bet still pays exactly SlotsPayout.
+		{5, Settings{SlotsBet: 5, SlotsPayout: 7}, 7},
+		{10, Settings{SlotsBet: 5, SlotsPayout: 7}, 14},
+		{3, Settings{SlotsBet: 5, SlotsPayout: 7}, 4},
+		{10, Settings{SlotsBet: 10, SlotsPayout: 0}, 0},
+		// 128-bit product: no overflow; saturates instead of wrapping.
+		{MaxAmount, Settings{SlotsBet: 1, SlotsPayout: MaxAmount}, math.MaxInt64},
+		{0, def, 0},
+	}
+	for _, tc := range cases {
+		if got := WinPayout(tc.bet, tc.s); got != tc.want {
+			t.Errorf("WinPayout(%d, bet %d / payout %d) = %d, want %d", tc.bet, tc.s.SlotsBet, tc.s.SlotsPayout, got, tc.want)
+		}
+	}
+}
+
+func TestRefillAtZero(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.balances[key("c1", "u1")] = 0
+	svc := testService(store, &scriptRoller{})
+
+	res, err := svc.Refill(context.Background(), "c1", "u1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusRefilled || res.Balance != DefaultRefill || res.Amount != DefaultRefill || res.UnitName != "coins" {
+		t.Fatalf("refill = %+v", res)
+	}
+	if b, _ := store.balance("c1", "u1"); b != 100 {
+		t.Fatalf("stored balance = %d, want 100", b)
+	}
+	led := store.ledgerFor("c1", "u1")
+	if len(led) != 1 || led[0].Reason != ReasonSlotsRefill || led[0].Delta != 100 || led[0].BalanceAfter != 100 || led[0].SpinID != nil {
+		t.Fatalf("ledger = %+v, want one slots_refill +100 row", led)
+	}
+}
+
+// TestRefillFirstUseIsNotAStartGrant: a chatter with no balance row counts as
+// 0. The first !refill creates the row at 100 with the refill reason, not the
+// start grant (which would leave 100 and then refuse).
+func TestRefillFirstUseIsNotAStartGrant(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	svc := testService(store, &scriptRoller{})
+
+	res, err := svc.Refill(context.Background(), "c1", "u1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusRefilled || res.Balance != 100 {
+		t.Fatalf("first refill = %+v, want refilled to 100", res)
+	}
+	led := store.ledgerFor("c1", "u1")
+	if len(led) != 1 || led[0].Reason != ReasonSlotsRefill {
+		t.Fatalf("ledger = %+v, want exactly one slots_refill row (no start_grant)", led)
+	}
+	// The row now exists, so a later !balance does not grant again.
+	b, err := svc.Balance(context.Background(), "c1", "u1", "alice")
+	if err != nil || b.Balance != 100 || len(store.ledgerFor("c1", "u1")) != 1 {
+		t.Fatalf("balance after refill = %+v, %v", b, err)
+	}
+}
+
+func TestRefillAboveZeroRefuses(t *testing.T) {
+	t.Parallel()
+	for _, bal := range []int64{1, 9, 100, 5000} {
+		store := newFakeStore()
+		store.balances[key("c1", "u1")] = bal
+		svc := testService(store, &scriptRoller{})
+		res, err := svc.Refill(context.Background(), "c1", "u1", "alice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != StatusNotEmpty || res.Balance != bal || res.Amount != 0 {
+			t.Fatalf("balance %d: refill = %+v, want not_empty with the current balance", bal, res)
+		}
+		if b, _ := store.balance("c1", "u1"); b != bal || len(store.ledgerFor("c1", "u1")) != 0 {
+			t.Fatalf("balance %d: credited or wrote the ledger (now %d)", bal, b)
+		}
+	}
+}
+
+func TestRefillDisabled(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.settings["c1"] = Settings{UnitName: "beans", StartBalance: 100, SlotsBet: 10, SlotsOdds: 20, SlotsPayout: 200, SlotsEnabled: false}
+	svc := testService(store, &scriptRoller{})
+	res, err := svc.Refill(context.Background(), "c1", "u1", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusDisabled || res.Amount != 0 {
+		t.Fatalf("disabled refill = %+v", res)
+	}
+	if _, ok := store.balance("c1", "u1"); ok {
+		t.Fatal("disabled refill created a balance row")
+	}
+}
+
+func TestRefillRollsBackOnLedgerError(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.txErr = errors.New("boom")
+	svc := testService(store, &scriptRoller{})
+	if _, err := svc.Refill(context.Background(), "c1", "u1", "alice"); err == nil {
+		t.Fatal("expected error")
+	}
+	if _, ok := store.balance("c1", "u1"); ok {
+		t.Fatal("failed refill left a balance row behind")
+	}
+}
+
+func TestConcurrentRefillsCreditOnce(t *testing.T) {
+	t.Parallel()
+	for _, start := range []string{"no row", "row at 0"} {
+		t.Run(start, func(t *testing.T) {
+			t.Parallel()
+			store := newFakeStore()
+			if start == "row at 0" {
+				store.balances[key("c1", "u1")] = 0
+			}
+			svc := testService(store, &scriptRoller{})
+
+			var wg sync.WaitGroup
+			var refilled, refused atomic.Int64
+			for range 32 {
+				wg.Go(func() {
+					res, err := svc.Refill(context.Background(), "c1", "u1", "alice")
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					switch res.Status {
+					case StatusRefilled:
+						refilled.Add(1)
+					case StatusNotEmpty:
+						refused.Add(1)
+						if res.Balance != 100 {
+							t.Errorf("refused refill saw balance %d, want 100", res.Balance)
+						}
+					}
+				})
+			}
+			wg.Wait()
+			if refilled.Load() != 1 || refused.Load() != 31 {
+				t.Fatalf("refilled=%d refused=%d, want exactly one credit", refilled.Load(), refused.Load())
+			}
+			if b, _ := store.balance("c1", "u1"); b != 100 {
+				t.Fatalf("final balance %d, want 100", b)
+			}
+			if led := store.ledgerFor("c1", "u1"); len(led) != 1 || led[0].Reason != ReasonSlotsRefill {
+				t.Fatalf("ledger = %+v", led)
+			}
+		})
 	}
 }

@@ -101,6 +101,9 @@ type CoreAPIClient interface {
 	// CurrencyBalance returns a chatter's balance in one channel, creating it
 	// with the starting grant on first use.
 	CurrencyBalance(ctx context.Context, req slots.BalanceRequest) (slots.BalanceResponse, error)
+	// SlotsRefill runs one !refill server-side: credits the refill amount only
+	// when the chatter's balance in the channel is 0.
+	SlotsRefill(ctx context.Context, req slots.RefillRequest) (slots.RefillResponse, error)
 }
 
 type coreAPIClientImpl struct {
@@ -609,6 +612,18 @@ func (c *coreAPIClientImpl) CurrencyBalance(ctx context.Context, req slots.Balan
 	var resp slots.BalanceResponse
 	if err := c.doCtx(ctx, http.MethodPost, PostBotCurrencyBalance, "", body, &resp); err != nil {
 		return slots.BalanceResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) SlotsRefill(ctx context.Context, req slots.RefillRequest) (slots.RefillResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return slots.RefillResponse{}, fmt.Errorf("marshal slots refill: %w", err)
+	}
+	var resp slots.RefillResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotSlotsRefill, "", body, &resp); err != nil {
+		return slots.RefillResponse{}, err
 	}
 	return resp, nil
 }
