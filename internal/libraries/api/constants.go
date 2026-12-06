@@ -106,10 +106,11 @@ const (
 	PostBotQuoteAdd               = "/bot/quote/add"
 	PostBotQuoteDelete            = "/bot/quote/delete"
 	PostBotCommandUsage           = "/bot/stats/usage"
-	// Per-channel bonus currency. Both are POST: balance performs the lazy
+	// Per-channel bonus currency. All are POST: balance performs the lazy
 	// starting grant, so it writes.
 	PostBotSlotsSpin       = "/bot/slots/spin"
 	PostBotCurrencyBalance = "/bot/balance"
+	PostBotSlotsRefill     = "/bot/slots/refill"
 
 	PostBotJoinChannel = "/internal/join"
 	PostBotPartChannel = "/internal/part"

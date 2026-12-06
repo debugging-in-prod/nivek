@@ -52,6 +52,7 @@ var builtinRegistry = map[string]commandHandler{
 	"cmd":         (*Bot).handleCmdCommand,
 	"slots":       (*Bot).handleSlotsCommand,
 	"balance":     (*Bot).handleBalanceCommand,
+	"refill":      (*Bot).handleRefillCommand,
 }
 
 type BotUser struct {

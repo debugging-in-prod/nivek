@@ -14,16 +14,18 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/slots"
 )
 
-// slotsRequestTimeout bounds the spin/balance transaction. The bot gives up
-// on its own timeout, but the server side must not hold a row lock forever
-// either. For a spin this bound is not tied to the bot's request: see
+// slotsRequestTimeout bounds the spin/balance/refill transaction. The bot
+// gives up on its own timeout, but the server side must not hold a row lock
+// forever either. For a spin this bound is not tied to the bot's request, and
+// it covers only Spin itself, not the overlay emit after it: see
 // postSlotsSpinHandler.
 const slotsRequestTimeout = 5 * time.Second
 
 // slotsService is the part of slots.NivekSlotsService the endpoints use.
 type slotsService interface {
-	Spin(ctx context.Context, channelTwitchID, chatterTwitchID, chatterLogin, chatterDisplayName string) (slots.SpinResult, error)
+	Spin(ctx context.Context, channelTwitchID, chatterTwitchID, chatterLogin, chatterDisplayName string, bet int64) (slots.SpinResult, error)
 	Balance(ctx context.Context, channelTwitchID, chatterTwitchID, chatterLogin string) (slots.BalanceResult, error)
+	Refill(ctx context.Context, channelTwitchID, chatterTwitchID, chatterLogin string) (slots.RefillResult, error)
 }
 
 // overlayIngester is the part of overlayrelay.Service the spin endpoint uses.
@@ -58,11 +60,21 @@ func postSlotsSpinHandler(svc slotsService, relay overlayIngester, registry over
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 		}
 
-		// Spin and the overlay emit run on a context detached from the
-		// request. The bot gives up after its own timeout and hangs up; if that
-		// cancelled Spin around commit, the debit could land while Spin still
-		// returned an error, and the spin's overlay event would never be
-		// written. The work is still bounded by slotsRequestTimeout.
+		// nil means the channel's default bet (0 to the service). An explicit
+		// bet was range-checked above; affordability is checked inside the
+		// spin transaction against the locked balance.
+		var bet int64
+		if req.Bet != nil {
+			bet = *req.Bet
+		}
+
+		// Spin runs on a context detached from the request. The bot gives up
+		// after its own timeout and hangs up; if that cancelled Spin around
+		// commit, the debit could land while Spin still returned an error, and
+		// the spin's overlay event would never be written. slotsRequestTimeout
+		// bounds Spin only. The overlay emit after it (emitSlotsEvent:
+		// HasActiveDevice, Ingest, Push) takes no context and is not covered
+		// by this deadline.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request().Context()), slotsRequestTimeout)
 		defer cancel()
 
@@ -70,8 +82,11 @@ func postSlotsSpinHandler(svc slotsService, relay overlayIngester, registry over
 		// the overlay log. The overlay is best-effort from here on: the chatter
 		// has already paid (or won), so an overlay failure is logged and the
 		// result is still returned.
-		res, err := svc.Spin(ctx, req.ChannelTwitchID, req.ChatterTwitchID, req.ChatterLogin, req.ChatterDisplayName)
+		res, err := svc.Spin(ctx, req.ChannelTwitchID, req.ChatterTwitchID, req.ChatterLogin, req.ChatterDisplayName, bet)
 		if err != nil {
+			if errors.Is(err, slots.ErrInvalidRequest) {
+				return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid bet"})
+			}
 			logger.Errorf("[Slots] spin %s/%s: %v", req.ChannelTwitchID, req.ChatterTwitchID, err)
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "spin failed"})
 		}
@@ -167,6 +182,9 @@ func spinResponse(res slots.SpinResult) slots.SpinResponse {
 		NewBalance: res.NewBalance,
 		UnitName:   res.UnitName,
 		SpinID:     res.SpinID,
+
+		DefaultBet:   res.DefaultBet,
+		RefillAmount: res.RefillAmount,
 	}
 	if res.IsSpin() {
 		out.Symbols = res.Symbols[:]
@@ -199,5 +217,42 @@ func postCurrencyBalanceHandler(svc slotsService, logger logrus.FieldLogger) ech
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "balance lookup failed"})
 		}
 		return c.JSON(http.StatusOK, slots.BalanceResponse{Balance: res.Balance, UnitName: res.UnitName})
+	}
+}
+
+// NewPostSlotsRefillEndpoint runs one !refill: it credits slots.DefaultRefill
+// only when the chatter's balance in the channel is exactly 0, inside one
+// row-locked transaction, so concurrent refills credit at most once.
+func NewPostSlotsRefillEndpoint(nivekSvc nivek.NivekService) echo.HandlerFunc {
+	return postSlotsRefillHandler(slots.NewService(nivekSvc), nivekSvc.Logger())
+}
+
+func postSlotsRefillHandler(svc slotsService, logger logrus.FieldLogger) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		var req slots.RefillRequest
+		if err := c.Bind(&req); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "decode body"})
+		}
+		if err := slots.ValidateRefillRequest(req); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+		}
+
+		// Tied to the request, like balance: if the bot hangs up, the
+		// transaction either commits (the chatter has 100, and the bot stays
+		// silent) or rolls back (nothing changed). Both are consistent.
+		ctx, cancel := context.WithTimeout(c.Request().Context(), slotsRequestTimeout)
+		defer cancel()
+
+		res, err := svc.Refill(ctx, req.ChannelTwitchID, req.ChatterTwitchID, req.ChatterLogin)
+		if err != nil {
+			logger.Errorf("[Slots] refill %s/%s: %v", req.ChannelTwitchID, req.ChatterTwitchID, err)
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "refill failed"})
+		}
+		return c.JSON(http.StatusOK, slots.RefillResponse{
+			Status:   res.Status,
+			Balance:  res.Balance,
+			Amount:   res.Amount,
+			UnitName: res.UnitName,
+		})
 	}
 }

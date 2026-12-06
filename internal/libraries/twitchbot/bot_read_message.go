@@ -212,6 +212,20 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 		return
 	}
 
+	// !slots takes an optional bet ("!slots 25"). Dispatch it up front, once
+	// the global !slots seed row has loaded, and return so whatever follows it
+	// is never scanned for more triggers: "!slots !balance" is one usage reply,
+	// not two commands. A !slots later in a message still goes through the
+	// word scan below as a plain spin, as before.
+	if _, enabled := b.lookupCommand(slotsTrigger); enabled && isSlotsCommand(msg) {
+		if b.commandAllowed(&messageEvent, slotsTrigger, b.builtinCooldownSecs(slotsTrigger)) {
+			log.Printf("[CMD-RECV] [%s] %s: %q", channel, chatter, msg)
+			messageEvent.matchedTrigger = slotsTrigger
+			b.handleSlotsCommand(&messageEvent)
+		}
+		return
+	}
+
 	// Check for commands. Every builtin and custom dispatch below goes through
 	// commandAllowed (cooldown.go) -- keep it that way for new dispatch paths.
 	caretChecked := false

@@ -35,9 +35,10 @@ CREATE TABLE IF NOT EXISTS nivek.channel_currency_balance (
 );
 
 -- Append-only audit trail, written in the same transaction as every balance
--- change. reason is 'start_grant', 'slots_bet' or 'slots_win'; spin_id ties a
--- bet and its win together (NULL for the start grant). For any (channel,
--- chatter) the deltas sum to the current balance.
+-- change. reason is 'start_grant', 'slots_bet', 'slots_win' or 'slots_refill'
+-- (added later by !refill; reason has no CHECK, so it needed no migration);
+-- spin_id ties a bet and its win together (NULL for the start grant and
+-- refills). For any (channel, chatter) the deltas sum to the current balance.
 CREATE TABLE IF NOT EXISTS nivek.channel_currency_ledger (
     id                BIGSERIAL PRIMARY KEY,
     channel_twitch_id VARCHAR(64) NOT NULL,

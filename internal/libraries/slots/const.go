@@ -28,8 +28,12 @@ const (
 	DefaultStartBalance = int64(100)
 	DefaultBet          = int64(10)
 	// DefaultOdds is N in "a spin wins 1 time in N".
-	DefaultOdds   = 20
+	DefaultOdds = 20
+	// DefaultPayout is the gross payout of a winning spin at the channel's
+	// default bet. A custom bet pays in proportion: see WinPayout.
 	DefaultPayout = int64(200)
+	// DefaultRefill is what !refill grants a chatter whose balance is 0.
+	DefaultRefill = int64(100)
 )
 
 const (
@@ -60,11 +64,23 @@ const (
 	StatusDisabled          = "disabled"
 )
 
-// Ledger reasons.
+// Refill statuses. StatusDisabled (above) is also a refill status: a channel
+// with slots off grants nothing.
 const (
-	ReasonStartGrant = "start_grant"
-	ReasonSlotsBet   = "slots_bet"
-	ReasonSlotsWin   = "slots_win"
+	// StatusRefilled: the balance was 0 (or there was no balance row yet) and
+	// DefaultRefill was credited.
+	StatusRefilled = "refilled"
+	// StatusNotEmpty: the balance was above 0, so nothing was credited.
+	StatusNotEmpty = "not_empty"
+)
+
+// Ledger reasons. The ledger reason column is unconstrained TEXT, so a new
+// reason needs no migration.
+const (
+	ReasonStartGrant  = "start_grant"
+	ReasonSlotsBet    = "slots_bet"
+	ReasonSlotsWin    = "slots_win"
+	ReasonSlotsRefill = "slots_refill"
 )
 
 // Reel symbol ids. Stable lowercase strings: the overlay maps them to art, so
@@ -117,7 +133,9 @@ type LedgerEntry struct {
 
 // SpinResult is the outcome of one !slots. For StatusInsufficientFunds and
 // StatusDisabled, SpinID is empty, Symbols is zero, Payout is 0 and NewBalance
-// is the unchanged balance (0 when disabled: no balance is read).
+// is the unchanged balance (0 when disabled: no balance is read). Bet is the
+// bet that was (or, when insufficient, would have been) placed: the requested
+// custom bet, or the channel default.
 type SpinResult struct {
 	SpinID      string
 	Status      string
@@ -128,6 +146,10 @@ type SpinResult struct {
 	UnitName    string
 	DisplayName string
 	CreatedAt   time.Time
+	// DefaultBet and RefillAmount let the bot word its "out of coins" reply
+	// from the channel's real settings instead of hardcoding them.
+	DefaultBet   int64
+	RefillAmount int64
 }
 
 // IsSpin reports whether the result was an actual spin (win or lose), i.e.
@@ -142,6 +164,16 @@ type BalanceResult struct {
 	UnitName string
 }
 
+// RefillResult is the outcome of one !refill. Balance is the balance after the
+// call (unchanged unless Status is StatusRefilled; 0 when disabled, because no
+// balance is read). Amount is what was credited: 0 unless refilled.
+type RefillResult struct {
+	Status   string
+	Balance  int64
+	Amount   int64
+	UnitName string
+}
+
 // Wire types shared by the core-api bot endpoints and api.CoreAPIClient.
 
 // SpinRequest is the body of POST /bot/slots/spin.
@@ -151,6 +183,10 @@ type SpinRequest struct {
 	ChatterTwitchID    string `json:"chatter_twitch_id"`
 	ChatterLogin       string `json:"chatter_login"`
 	ChatterDisplayName string `json:"chatter_display_name"`
+	// Bet is an optional custom bet. Omitted (nil) means the channel's default
+	// bet. When set it must be 1..MaxAmount (otherwise 400); a bet above the
+	// chatter's balance is StatusInsufficientFunds.
+	Bet *int64 `json:"bet,omitempty"`
 }
 
 // SpinResponse is the response of POST /bot/slots/spin.
@@ -162,6 +198,11 @@ type SpinResponse struct {
 	NewBalance int64    `json:"new_balance"`
 	UnitName   string   `json:"unit_name"`
 	SpinID     string   `json:"spin_id"`
+	// DefaultBet is the channel's default bet and RefillAmount is what !refill
+	// grants, so bot replies never hardcode them. Both are 0 from an older
+	// core-api; the bot then falls back to DefaultBet / DefaultRefill.
+	DefaultBet   int64 `json:"default_bet"`
+	RefillAmount int64 `json:"refill_amount"`
 }
 
 // BalanceRequest is the body of POST /bot/balance.
@@ -174,5 +215,20 @@ type BalanceRequest struct {
 // BalanceResponse is the response of POST /bot/balance.
 type BalanceResponse struct {
 	Balance  int64  `json:"balance"`
+	UnitName string `json:"unit_name"`
+}
+
+// RefillRequest is the body of POST /bot/slots/refill.
+type RefillRequest struct {
+	ChannelTwitchID string `json:"channel_twitch_id"`
+	ChatterTwitchID string `json:"chatter_twitch_id"`
+	ChatterLogin    string `json:"chatter_login"`
+}
+
+// RefillResponse is the response of POST /bot/slots/refill.
+type RefillResponse struct {
+	Status   string `json:"status"`
+	Balance  int64  `json:"balance"`
+	Amount   int64  `json:"amount"`
 	UnitName string `json:"unit_name"`
 }

@@ -27,8 +27,11 @@ type fakeSlotsService struct {
 	mu      sync.Mutex
 	result  slots.SpinResult
 	balance slots.BalanceResult
+	refill  slots.RefillResult
 	err     error
 	spins   int
+	refills int
+	bets    []int64 // bet passed to each Spin (0 = channel default)
 
 	// duringSpin, if set, runs inside Spin before the "commit", e.g. to
 	// cancel the HTTP request the way a bot hanging up does.
@@ -40,10 +43,11 @@ type fakeSlotsService struct {
 
 // Spin behaves like the real one for context purposes: the ledger write goes
 // through the context, so a cancelled context fails the transaction.
-func (f *fakeSlotsService) Spin(ctx context.Context, _, _, _, _ string) (slots.SpinResult, error) {
+func (f *fakeSlotsService) Spin(ctx context.Context, _, _, _, _ string, bet int64) (slots.SpinResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.spins++
+	f.bets = append(f.bets, bet)
 	if f.duringSpin != nil {
 		f.duringSpin()
 	}
@@ -57,6 +61,13 @@ func (f *fakeSlotsService) Spin(ctx context.Context, _, _, _, _ string) (slots.S
 
 func (f *fakeSlotsService) Balance(_ context.Context, _, _, _ string) (slots.BalanceResult, error) {
 	return f.balance, f.err
+}
+
+func (f *fakeSlotsService) Refill(_ context.Context, _, _, _ string) (slots.RefillResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refills++
+	return f.refill, f.err
 }
 
 // fakeRelay dedupes on twitch_message_id like the overlay_event unique
@@ -122,7 +133,8 @@ func quietLogger() logrus.FieldLogger {
 var spinAt = time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 
 func spinResult(status string) slots.SpinResult {
-	r := slots.SpinResult{Status: status, Bet: 10, UnitName: "coins", DisplayName: "Alice", CreatedAt: spinAt}
+	r := slots.SpinResult{Status: status, Bet: 10, UnitName: "coins", DisplayName: "Alice", CreatedAt: spinAt,
+		DefaultBet: 10, RefillAmount: 100}
 	switch status {
 	case slots.StatusWin:
 		r.SpinID, r.Symbols, r.Payout, r.NewBalance = "0123456789abcdef0123456789abcdef", [3]string{"seven", "seven", "seven"}, 200, 290
@@ -178,7 +190,7 @@ func TestSlotsSpinEmitsOneOverlayEvent(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := slots.SpinResponse{Status: status, Symbols: res.Symbols[:], Bet: 10, Payout: res.Payout,
-				NewBalance: res.NewBalance, UnitName: "coins", SpinID: res.SpinID}
+				NewBalance: res.NewBalance, UnitName: "coins", SpinID: res.SpinID, DefaultBet: 10, RefillAmount: 100}
 			if fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Fatalf("response = %+v, want %+v", got, want)
 			}
@@ -239,6 +251,110 @@ func TestSlotsSpinNoEventWithoutSpin(t *testing.T) {
 				t.Fatalf("%s emitted overlay traffic: ingests=%d pushes=%d", status, len(relay.ingests), len(pusher.frames))
 			}
 		})
+	}
+}
+
+func TestSlotsSpinBet(t *testing.T) {
+	t.Parallel()
+	withBet := func(bet string) string {
+		return `{"channel_twitch_id":"9","chatter_twitch_id":"42","chatter_login":"alice","bet":` + bet + `}`
+	}
+
+	t.Run("omitted is the channel default, explicit is passed through", func(t *testing.T) {
+		t.Parallel()
+		svc := &fakeSlotsService{result: spinResult(slots.StatusLose)}
+		h := postSlotsSpinHandler(svc, &fakeRelay{}, &fakePusher{}, overlayrelay.NewKeyedMutex(), quietLogger())
+		for _, body := range []string{spinBody, withBet("null"), withBet("1"), withBet("7"), withBet(fmt.Sprint(slots.MaxAmount))} {
+			if rec := serve(h, http.MethodPost, "/", body); rec.Code != http.StatusOK {
+				t.Fatalf("body %s: status %d", body, rec.Code)
+			}
+		}
+		if got := fmt.Sprint(svc.bets); got != fmt.Sprintf("[0 0 1 7 %d]", slots.MaxAmount) {
+			t.Fatalf("bets = %s", got)
+		}
+	})
+
+	t.Run("out of range is 400 and never spins", func(t *testing.T) {
+		t.Parallel()
+		svc := &fakeSlotsService{result: spinResult(slots.StatusWin)}
+		relay := &fakeRelay{}
+		h := postSlotsSpinHandler(svc, relay, &fakePusher{}, overlayrelay.NewKeyedMutex(), quietLogger())
+		for _, bet := range []string{"0", "-1", "-100", fmt.Sprint(slots.MaxAmount + 1), "9223372036854775807", "99999999999999999999", "1.5", `"5"`} {
+			if rec := serve(h, http.MethodPost, "/", withBet(bet)); rec.Code != http.StatusBadRequest {
+				t.Errorf("bet %s: status %d, want 400", bet, rec.Code)
+			}
+		}
+		if svc.spins != 0 || len(relay.ingests) != 0 {
+			t.Fatalf("invalid bets reached the service (%d) or relay (%d)", svc.spins, len(relay.ingests))
+		}
+	})
+
+	t.Run("service-side invalid bet is 400", func(t *testing.T) {
+		t.Parallel()
+		svc := &fakeSlotsService{err: fmt.Errorf("slots spin: %w", slots.ErrInvalidRequest)}
+		h := postSlotsSpinHandler(svc, &fakeRelay{}, &fakePusher{}, overlayrelay.NewKeyedMutex(), quietLogger())
+		if rec := serve(h, http.MethodPost, "/", withBet("5")); rec.Code != http.StatusBadRequest {
+			t.Fatalf("status %d, want 400", rec.Code)
+		}
+	})
+
+	t.Run("bet over balance: insufficient with requested bet, no overlay", func(t *testing.T) {
+		t.Parallel()
+		res := spinResult(slots.StatusInsufficientFunds)
+		res.Bet = 50
+		svc := &fakeSlotsService{result: res}
+		relay, pusher := &fakeRelay{}, &fakePusher{}
+		h := postSlotsSpinHandler(svc, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger())
+		rec := serve(h, http.MethodPost, "/", withBet("50"))
+		var got slots.SpinResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %v", rec.Code, err)
+		}
+		if got.Status != slots.StatusInsufficientFunds || got.Bet != 50 || got.NewBalance != 4 || got.DefaultBet != 10 || got.RefillAmount != 100 {
+			t.Fatalf("response = %+v", got)
+		}
+		if len(relay.ingests) != 0 || len(pusher.frames) != 0 {
+			t.Fatal("insufficient custom bet emitted overlay traffic")
+		}
+	})
+}
+
+func TestSlotsRefillHandler(t *testing.T) {
+	t.Parallel()
+	const body = `{"channel_twitch_id":"9","chatter_twitch_id":"42","chatter_login":"alice"}`
+	for _, res := range []slots.RefillResult{
+		{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "coins"},
+		{Status: slots.StatusNotEmpty, Balance: 37, UnitName: "coins"},
+		{Status: slots.StatusDisabled, UnitName: "coins"},
+	} {
+		svc := &fakeSlotsService{refill: res}
+		h := postSlotsRefillHandler(svc, quietLogger())
+		rec := serve(h, http.MethodPost, "/", body)
+		var got slots.RefillResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d: %v", res.Status, rec.Code, err)
+		}
+		want := slots.RefillResponse{Status: res.Status, Balance: res.Balance, Amount: res.Amount, UnitName: res.UnitName}
+		if got != want {
+			t.Fatalf("response = %+v, want %+v", got, want)
+		}
+	}
+
+	svc := &fakeSlotsService{}
+	h := postSlotsRefillHandler(svc, quietLogger())
+	for _, bad := range []string{`not json`, `{}`, `{"channel_twitch_id":"9","chatter_twitch_id":"42"}`} {
+		if rec := serve(h, http.MethodPost, "/", bad); rec.Code != http.StatusBadRequest {
+			t.Errorf("body %q: status %d, want 400", bad, rec.Code)
+		}
+	}
+	if svc.refills != 0 {
+		t.Fatalf("invalid refill requests reached the service: %d", svc.refills)
+	}
+
+	svc.err = errors.New("db down: secret detail")
+	rec := serve(h, http.MethodPost, "/", body)
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "secret") {
+		t.Fatalf("service error: status %d body %s", rec.Code, rec.Body)
 	}
 }
 
@@ -435,13 +551,15 @@ func TestSlotsRoutesRequireBotHMAC(t *testing.T) {
 	const keyHex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 	t.Setenv(envKey, keyHex)
 
-	svc := &fakeSlotsService{result: spinResult(slots.StatusWin), balance: slots.BalanceResult{Balance: 5, UnitName: "beans"}}
+	svc := &fakeSlotsService{result: spinResult(slots.StatusWin), balance: slots.BalanceResult{Balance: 5, UnitName: "beans"},
+		refill: slots.RefillResult{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "beans"}}
 	relay, pusher := &fakeRelay{}, &fakePusher{}
 	e := echo.New()
 	g := e.Group("/api")
 	auth := nivekmiddleware.NewHMACMiddleware(envKey)
 	g.POST(apilib.PostBotSlotsSpin, postSlotsSpinHandler(svc, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), auth)
 	g.POST(apilib.PostBotCurrencyBalance, postCurrencyBalanceHandler(svc, quietLogger()), auth)
+	g.POST(apilib.PostBotSlotsRefill, postSlotsRefillHandler(svc, quietLogger()), auth)
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
 
@@ -458,8 +576,17 @@ func TestSlotsRoutesRequireBotHMAC(t *testing.T) {
 	if err != nil || bal.Balance != 5 || bal.UnitName != "beans" {
 		t.Fatalf("signed balance = %+v, %v", bal, err)
 	}
+	refill, err := client.SlotsRefill(ctx, slots.RefillRequest{ChannelTwitchID: "9", ChatterTwitchID: "42", ChatterLogin: "alice"})
+	if err != nil || refill != (slots.RefillResponse{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "beans"}) {
+		t.Fatalf("signed refill = %+v, %v", refill, err)
+	}
+	// A custom bet travels through the real client to the service.
+	bet := int64(7)
+	if _, err := client.SlotsSpin(ctx, slots.SpinRequest{ChannelTwitchID: "9", ChatterTwitchID: "42", ChatterLogin: "alice", Bet: &bet}); err != nil {
+		t.Fatalf("signed custom-bet spin: %v", err)
+	}
 
-	for _, path := range []string{apilib.PostBotSlotsSpin, apilib.PostBotCurrencyBalance} {
+	for _, path := range []string{apilib.PostBotSlotsSpin, apilib.PostBotCurrencyBalance, apilib.PostBotSlotsRefill} {
 		resp, err := http.Post(srv.URL+"/api"+path, "application/json", strings.NewReader(spinBody))
 		if err != nil {
 			t.Fatal(err)
@@ -469,20 +596,23 @@ func TestSlotsRoutesRequireBotHMAC(t *testing.T) {
 			t.Fatalf("unsigned POST %s: status %d, want refused", path, resp.StatusCode)
 		}
 	}
-	if svc.spins != 1 {
-		t.Fatalf("spins = %d, want 1 (only the signed call)", svc.spins)
+	if svc.spins != 2 || svc.refills != 1 {
+		t.Fatalf("spins = %d, refills = %d, want 2 and 1 (only the signed calls)", svc.spins, svc.refills)
+	}
+	if fmt.Sprint(svc.bets) != "[0 7]" {
+		t.Fatalf("bets reaching the service = %v, want [0 7]", svc.bets)
 	}
 }
 
-// TestSlotsRoutesRegisteredWithBotAuth guards register.go: both routes must be
-// bound with botAuth, never public.
+// TestSlotsRoutesRegisteredWithBotAuth guards register.go: every slots route
+// must be bound with botAuth, never public.
 func TestSlotsRoutesRegisteredWithBotAuth(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("../../routes/register.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"PostBotSlotsSpin", "PostBotCurrencyBalance"} {
+	for _, name := range []string{"PostBotSlotsSpin", "PostBotCurrencyBalance", "PostBotSlotsRefill"} {
 		re := regexp.MustCompile(`(?m)^\s*e\.POST\(apilib\.` + name + `,.*, botAuth\)\s*$`)
 		if !re.Match(src) {
 			t.Errorf("register.go must register apilib.%s with botAuth", name)
