@@ -256,3 +256,38 @@ func postSlotsRefillHandler(svc slotsService, logger logrus.FieldLogger) echo.Ha
 		})
 	}
 }
+
+// leaderboardService is the part of slots.NivekSlotsService the !top endpoint
+// uses.
+type leaderboardService interface {
+	Leaderboard(ctx context.Context, channelTwitchID string) (slots.LeaderboardResult, error)
+}
+
+// NewGetCurrencyTopEndpoint returns a channel's top balances for !top
+// (?channel_twitch_id=...). Read-only: it never creates balance rows.
+func NewGetCurrencyTopEndpoint(nivekSvc nivek.NivekService) echo.HandlerFunc {
+	return getCurrencyTopHandler(slots.NewService(nivekSvc), nivekSvc.Logger())
+}
+
+func getCurrencyTopHandler(svc leaderboardService, logger logrus.FieldLogger) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		channelID := c.QueryParam("channel_twitch_id")
+		if err := slots.ValidateChannelID(channelID); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+		}
+
+		ctx, cancel := context.WithTimeout(c.Request().Context(), slotsRequestTimeout)
+		defer cancel()
+
+		res, err := svc.Leaderboard(ctx, channelID)
+		if err != nil {
+			logger.Errorf("[Slots] leaderboard %s: %v", channelID, err)
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "leaderboard lookup failed"})
+		}
+		entries := res.Entries
+		if entries == nil {
+			entries = []slots.LeaderboardEntry{}
+		}
+		return c.JSON(http.StatusOK, slots.LeaderboardResponse{Entries: entries, UnitName: res.UnitName})
+	}
+}

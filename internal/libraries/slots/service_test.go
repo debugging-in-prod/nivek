@@ -21,6 +21,10 @@ type fakeStore struct {
 	balances map[string]int64
 	ledger   []LedgerEntry
 	txErr    error // returned by the next AppendLedger, to test rollback
+
+	top      map[string][]LeaderboardEntry // canned TopBalances per channel
+	topErr   error
+	topLimit int // limit passed to the last TopBalances
 }
 
 func newFakeStore() *fakeStore {
@@ -83,6 +87,22 @@ func (t fakeTx) AppendLedger(e LedgerEntry) error {
 	}
 	t.f.ledger = append(t.f.ledger, e)
 	return nil
+}
+
+// TopBalances returns the canned list for the channel (the SQL ordering itself
+// is covered by the integration test), truncated to limit, and records limit.
+func (f *fakeStore) TopBalances(_ context.Context, ch string, limit int) ([]LeaderboardEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.topLimit = limit
+	if f.topErr != nil {
+		return nil, f.topErr
+	}
+	out := f.top[ch]
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (f *fakeStore) balance(ch, chatter string) (int64, bool) {

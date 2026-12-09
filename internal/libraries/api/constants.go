@@ -111,6 +111,8 @@ const (
 	PostBotSlotsSpin       = "/bot/slots/spin"
 	PostBotCurrencyBalance = "/bot/balance"
 	PostBotSlotsRefill     = "/bot/slots/refill"
+	// GetBotCurrencyTop is the !top leaderboard: read-only, so GET.
+	GetBotCurrencyTop = "/bot/balance/top"
 
 	PostBotJoinChannel = "/internal/join"
 	PostBotPartChannel = "/internal/part"

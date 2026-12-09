@@ -23,6 +23,9 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#slots)).
 - `!balance`: replies with the chatter's balance.
 - `!refill`: grants 100 only when the chatter's balance is exactly 0.
+- `!top`: one line with the channel's top 5 balances above 0
+  (`Top coins: 1. alice 540, 2. bob 300, ...`); ties keep a stable order
+  (who reached the balance first, then chatter id). Read-only.
 - Deploy order: [docs/deploy-runbook.md](docs/deploy-runbook.md#feature-rollout-slots--bonus-currency).
 
 **Follow-ups:**

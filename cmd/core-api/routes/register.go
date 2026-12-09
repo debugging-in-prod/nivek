@@ -147,10 +147,11 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.POST(apilib.PostBotQuoteAdd, bot.NewPostQuoteAddEndpoint(svc), botAuth)
 	e.POST(apilib.PostBotQuoteDelete, bot.NewPostQuoteDeleteEndpoint(svc), botAuth)
 	e.POST(apilib.PostBotCommandUsage, bot.NewPostCommandUsageEndpoint(svc), botAuth)
-	// !slots / !balance / !refill. The spin also relays win/lose to the
+	// !slots / !balance / !refill / !top. The spin also relays win/lose to the
 	// broadcaster's overlay, so it shares the overlay relay, registry and
 	// ingest lock.
 	e.POST(apilib.PostBotSlotsSpin, bot.NewPostSlotsSpinEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
 	e.POST(apilib.PostBotCurrencyBalance, bot.NewPostCurrencyBalanceEndpoint(svc), botAuth)
 	e.POST(apilib.PostBotSlotsRefill, bot.NewPostSlotsRefillEndpoint(svc), botAuth)
+	e.GET(apilib.GetBotCurrencyTop, bot.NewGetCurrencyTopEndpoint(svc), botAuth)
 }

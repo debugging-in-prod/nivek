@@ -27,6 +27,10 @@ type NivekSlotsService interface {
 	Refill(ctx context.Context, channelTwitchID, chatterTwitchID, chatterLogin string) (RefillResult, error)
 	// Settings returns the channel's resolved settings (defaults when unset).
 	Settings(ctx context.Context, channelTwitchID string) (Settings, error)
+	// Leaderboard returns the channel's top LeaderboardSize balances above 0,
+	// highest first, with the channel's unit name. Read-only: it grants
+	// nothing, and it works whether or not slots are enabled.
+	Leaderboard(ctx context.Context, channelTwitchID string) (LeaderboardResult, error)
 }
 
 type nivekSlotsServiceImpl struct {
@@ -246,6 +250,21 @@ func (s *nivekSlotsServiceImpl) Refill(ctx context.Context, channelTwitchID, cha
 		return RefillResult{}, fmt.Errorf("slots refill %s/%s: %w", channelTwitchID, chatterTwitchID, err)
 	}
 	return result, nil
+}
+
+func (s *nivekSlotsServiceImpl) Leaderboard(ctx context.Context, channelTwitchID string) (LeaderboardResult, error) {
+	settings, err := s.Settings(ctx, channelTwitchID)
+	if err != nil {
+		return LeaderboardResult{}, err
+	}
+	entries, err := s.store.TopBalances(ctx, channelTwitchID, LeaderboardSize)
+	if err != nil {
+		return LeaderboardResult{}, err
+	}
+	if entries == nil {
+		entries = []LeaderboardEntry{}
+	}
+	return LeaderboardResult{Entries: entries, UnitName: settings.UnitName}, nil
 }
 
 // WinPayout is the gross payout of a winning spin of bet: the channel's
