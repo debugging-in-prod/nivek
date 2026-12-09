@@ -125,6 +125,7 @@ func ParseNotification(header http.Header, rawBody []byte) (Incoming, error) {
 
 	case SubTypeRedemption:
 		var raw struct {
+			ID        string `json:"id"`
 			UserID    string `json:"user_id"`
 			UserLogin string `json:"user_login"`
 			UserName  string `json:"user_name"`
@@ -140,14 +141,15 @@ func ParseNotification(header http.Header, rawBody []byte) (Incoming, error) {
 			return Incoming{}, fmt.Errorf("decode redemption event: %w", err)
 		}
 		payload, err := json.Marshal(RedemptionPayload{
-			UserID:      raw.UserID,
-			UserLogin:   raw.UserLogin,
-			UserName:    raw.UserName,
-			RewardID:    raw.Reward.ID,
-			RewardTitle: raw.Reward.Title,
-			RewardCost:  raw.Reward.Cost,
-			UserInput:   raw.UserInput,
-			Status:      raw.Status,
+			UserID:       raw.UserID,
+			UserLogin:    raw.UserLogin,
+			UserName:     raw.UserName,
+			RewardID:     raw.Reward.ID,
+			RewardTitle:  raw.Reward.Title,
+			RewardCost:   raw.Reward.Cost,
+			UserInput:    raw.UserInput,
+			Status:       raw.Status,
+			RedemptionID: raw.ID,
 		})
 		if err != nil {
 			return Incoming{}, fmt.Errorf("encode redemption payload: %w", err)

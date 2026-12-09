@@ -45,8 +45,8 @@ func (b *Bot) handleTopCommand(message *chatMessageEvent) {
 //
 //	Top coins: 1. alice 540, 2. bob 300, 3. carol 120
 //
-// Places are the order core-api returns (balance desc, then whoever reached
-// it first, then chatter id), numbered 1..N. Tied chatters get consecutive
+// Places are the order core-api returns (balance desc, then the balance that
+// changed least recently, then chatter id), numbered 1..N. Tied chatters get consecutive
 // numbers rather than a shared one: simpler, and the order is still
 // deterministic. Names are logins without "@" so the line pings nobody. An
 // empty board (nobody above 0) gets a short nudge toward !slots instead.

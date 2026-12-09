@@ -89,6 +89,26 @@ undone.** Deduplication happens at ingest too, but the overlay is the last line.
 
 The payload structs live in `internal/libraries/overlayrelay/const.go`.
 
+### `redemption`
+
+A channel point custom reward redemption, narrowed to `RedemptionPayload`:
+`user_id`, `user_login`, `user_name`, `reward_id`, `reward_title`,
+`reward_cost`, `user_input`, `status`, and `redemption_id`.
+
+`redemption_id` is the redemption's own id (EventSub `event.id`), which is
+different from the event's `id` (the Twitch message id). It was added later and
+is `omitempty`: events stored before it existed don't have it, and clients that
+don't know it ignore it.
+
+Besides relaying the event, core-api credits nivek coins for it when the
+broadcaster opted in (channel points buy coins). The credit is keyed on
+`(broadcaster, redemption_id)`, so a Twitch retry never pays twice. It happens
+after the event is stored and pushed, so it never delays or blocks the overlay.
+The rule and the settings are documented in
+`internal/libraries/slots/channel_points.go`. A failed credit returns 500 so
+Twitch retries. The retried event is already in the log, so it isn't pushed to
+the overlay again.
+
 ### `slots`
 
 A `!slots` spin in chat. It is **not** a Twitch event: the bot calls core-api's

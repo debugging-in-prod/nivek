@@ -92,15 +92,21 @@ type CheerPayload struct {
 
 // RedemptionPayload is the subset of
 // channel.channel_points_custom_reward_redemption.add an overlay needs.
+//
+// RedemptionID is the redemption's own id (event.id), distinct from the Twitch
+// message id. core-api keys the channel-points-to-coins credit on it. It was
+// added after the original contract, so it is omitempty and events stored
+// before it existed simply lack it.
 type RedemptionPayload struct {
-	UserID      string `json:"user_id"`
-	UserLogin   string `json:"user_login"`
-	UserName    string `json:"user_name"`
-	RewardID    string `json:"reward_id"`
-	RewardTitle string `json:"reward_title"`
-	RewardCost  int    `json:"reward_cost"`
-	UserInput   string `json:"user_input"`
-	Status      string `json:"status"`
+	UserID       string `json:"user_id"`
+	UserLogin    string `json:"user_login"`
+	UserName     string `json:"user_name"`
+	RewardID     string `json:"reward_id"`
+	RewardTitle  string `json:"reward_title"`
+	RewardCost   int    `json:"reward_cost"`
+	UserInput    string `json:"user_input"`
+	Status       string `json:"status"`
+	RedemptionID string `json:"redemption_id,omitempty"`
 }
 
 // PowerUpPayload is the subset of channel.custom_power_up_redemption.add an

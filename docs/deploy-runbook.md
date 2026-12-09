@@ -199,6 +199,26 @@ One additive index on `channel_currency_balance` and one seed row, both in
    loads it. Before applying, check that no channel has a custom `!top`
    (the query is in the file header).
 
+### Follow-up: channel points buy coins
+
+One schema-only SQL file, `database/prod-apply-channel-points-coins.sql`. It
+adds two settings columns (`channel_points_reward_id` NULL,
+`channel_points_per_coin` DEFAULT 100), one nullable ledger column
+(`redemption_id`), and one partial unique index. No seed rows and no bot change.
+
+1. Apply `database/prod-apply-channel-points-coins.sql` with steps 1–5 above.
+   It's safe before the deploy because old binaries ignore the new columns.
+2. Merge/deploy the PR, then restart core-api and wait until it's healthy.
+   The bot doesn't need a restart for this feature (there is no bot change),
+   but restarting it per the usual routine does no harm.
+
+The order is recommended, not required. The new core-api reads the new columns
+only on the redemption path, so `!slots`, `!balance` and `!refill` work either
+way. A redemption that arrives before step 1 is logged ("channel points columns
+missing") and acknowledged, which is safe because no channel can have opted in
+yet. To opt a channel in afterwards, set its reward id by SQL (the statement is
+in the file header).
+
 ## Automated post-deploy check
 
 `.github/workflows/deploy-prod.yml` ends with a read-only smoke step. It sends

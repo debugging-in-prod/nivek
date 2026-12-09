@@ -16,6 +16,10 @@ type Store interface {
 	// LoadSettings returns the channel's stored settings row; found is false
 	// when the channel has none (the normal case: defaults apply).
 	LoadSettings(ctx context.Context, channelTwitchID string) (row Settings, found bool, err error)
+	// LoadChannelPointsSettings returns the channel-points columns of the
+	// settings row (see channel_points.go). It is a separate query so !slots,
+	// !balance and !refill never select those columns.
+	LoadChannelPointsSettings(ctx context.Context, channelTwitchID string) (row ChannelPointsSettings, found bool, err error)
 	// InTx runs fn inside one transaction. fn's Tx calls all commit or roll
 	// back together. fn may be re-run if the driver retries the transaction,
 	// so it must not keep state across calls.
@@ -39,6 +43,10 @@ type Tx interface {
 	SetBalance(channelTwitchID, chatterTwitchID, chatterLogin string, balance int64) error
 	// AppendLedger records one audit row.
 	AppendLedger(e LedgerEntry) error
+	// AppendRedemptionLedger records one audit row carrying e.RedemptionID
+	// unless a row for (channel, redemption id) already exists. inserted is
+	// false for such a duplicate, and then nothing was written.
+	AppendRedemptionLedger(e LedgerEntry) (inserted bool, err error)
 }
 
 type dbStore struct {
@@ -69,8 +77,9 @@ func (s *dbStore) LoadSettings(ctx context.Context, channelTwitchID string) (Set
 	return out, true, nil
 }
 
-// TopBalances orders by balance DESC, then updated_at ASC (whoever reached the
-// balance first ranks higher), then chatter_twitch_id ASC, so the order is
+// TopBalances orders by balance DESC, then updated_at ASC (the balance that
+// changed least recently ranks higher, since every balance change sets
+// updated_at to now()), then chatter_twitch_id ASC, so the order is
 // fully deterministic even for identical timestamps. Tied chatters get
 // consecutive places rather than a shared one: simpler to read in one chat
 // line. A read-only, unlocked query that never creates balance rows; the

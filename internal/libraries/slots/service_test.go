@@ -25,6 +25,9 @@ type fakeStore struct {
 	top      map[string][]LeaderboardEntry // canned TopBalances per channel
 	topErr   error
 	topLimit int // limit passed to the last TopBalances
+
+	// channelPoints backs LoadChannelPointsSettings (channel_points_test.go).
+	channelPoints map[string]ChannelPointsSettings
 }
 
 func newFakeStore() *fakeStore {

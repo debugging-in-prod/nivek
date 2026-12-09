@@ -25,7 +25,7 @@ func TestIntegrationTopBalances(t *testing.T) {
 	}{
 		{ch[0], "u1", "alice", 540, 0},
 		{ch[0], "u2", "bob", 300, 2 * time.Minute},
-		{ch[0], "u3", "carol", 300, time.Minute}, // ties bob, reached it first
+		{ch[0], "u3", "carol", 300, time.Minute}, // ties bob, changed less recently
 		{ch[0], "u5", "erin", 120, time.Minute},
 		{ch[0], "u4", "dave", 120, time.Minute}, // same balance and time as erin: id decides
 		{ch[0], "u6", "frank", 50, 0},
