@@ -84,6 +84,17 @@ func ValidateRefillRequest(r RefillRequest) error {
 	return validateIdentity(r.ChannelTwitchID, r.ChatterTwitchID, r.ChatterLogin)
 }
 
+// ValidateChannelID checks the channel id of a leaderboard read.
+func ValidateChannelID(channelTwitchID string) error {
+	switch {
+	case strings.TrimSpace(channelTwitchID) == "":
+		return invalid("channel_twitch_id required")
+	case len(channelTwitchID) > MaxIDLen:
+		return invalid("channel_twitch_id too long")
+	}
+	return nil
+}
+
 // validateBet checks an explicit custom bet: 1..MaxAmount. Whether the chatter
 // can afford it is decided inside the spin transaction, not here.
 func validateBet(bet int64) error {

@@ -23,6 +23,9 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#slots)).
 - `!balance`: replies with the chatter's balance.
 - `!refill`: grants 100 only when the chatter's balance is exactly 0.
+- `!top`: one line with the channel's top 5 balances above 0
+  (`Top coins: 1. alice 540, 2. bob 300, ...`); ties keep a stable order
+  (the balance that changed least recently first, then chatter id). Read-only.
 - Channel points buy coins (opt-in per channel). A streamer names one of their
   channel point rewards in `channel_currency_settings.channel_points_reward_id`
   (set by SQL; NULL or blank means off). Redeeming exactly that reward credits
@@ -44,4 +47,3 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   are table-only.
 - Channel points without an overlay device: redemptions currently arrive only
   through the overlay's EventSub subscription.
-- Leaderboard command.

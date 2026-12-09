@@ -24,6 +24,10 @@ type Store interface {
 	// back together. fn may be re-run if the driver retries the transaction,
 	// so it must not keep state across calls.
 	InTx(ctx context.Context, fn func(tx Tx) error) error
+	// TopBalances returns up to limit chatters with a balance above 0 in the
+	// channel, highest balance first. Ties are broken deterministically: see
+	// dbStore.TopBalances.
+	TopBalances(ctx context.Context, channelTwitchID string, limit int) ([]LeaderboardEntry, error)
 }
 
 // Tx is the set of balance operations available inside one transaction.
@@ -71,6 +75,40 @@ func (s *dbStore) LoadSettings(ctx context.Context, channelTwitchID string) (Set
 		return Settings{}, false, fmt.Errorf("load currency settings %s: %w", channelTwitchID, err)
 	}
 	return out, true, nil
+}
+
+// TopBalances orders by balance DESC, then updated_at ASC (the balance that
+// changed least recently ranks higher, since every balance change sets
+// updated_at to now()), then chatter_twitch_id ASC, so the order is
+// fully deterministic even for identical timestamps. Tied chatters get
+// consecutive places rather than a shared one: simpler to read in one chat
+// line. A read-only, unlocked query that never creates balance rows; the
+// channel_currency_balance_top_idx index (channel_twitch_id, balance DESC)
+// serves the filter and the main sort.
+func (s *dbStore) TopBalances(ctx context.Context, channelTwitchID string, limit int) ([]LeaderboardEntry, error) {
+	const q = `
+		SELECT chatter_login, balance
+		  FROM nivek.channel_currency_balance
+		 WHERE channel_twitch_id = $1 AND balance > 0
+		 ORDER BY balance DESC, updated_at ASC, chatter_twitch_id ASC
+		 LIMIT $2`
+	rows, err := s.sess.SQL().QueryContext(ctx, q, channelTwitchID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("top balances %s: %w", channelTwitchID, err)
+	}
+	defer rows.Close()
+	out := make([]LeaderboardEntry, 0, limit)
+	for rows.Next() {
+		var e LeaderboardEntry
+		if err := rows.Scan(&e.ChatterLogin, &e.Balance); err != nil {
+			return nil, fmt.Errorf("top balances %s: %w", channelTwitchID, err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("top balances %s: %w", channelTwitchID, err)
+	}
+	return out, nil
 }
 
 func (s *dbStore) InTx(ctx context.Context, fn func(tx Tx) error) error {

@@ -104,6 +104,8 @@ type CoreAPIClient interface {
 	// SlotsRefill runs one !refill server-side: credits the refill amount only
 	// when the chatter's balance in the channel is 0.
 	SlotsRefill(ctx context.Context, req slots.RefillRequest) (slots.RefillResponse, error)
+	// CurrencyTop returns the channel's top balances for !top. Read-only.
+	CurrencyTop(ctx context.Context, channelTwitchID string) (slots.LeaderboardResponse, error)
 }
 
 type coreAPIClientImpl struct {
@@ -624,6 +626,16 @@ func (c *coreAPIClientImpl) SlotsRefill(ctx context.Context, req slots.RefillReq
 	var resp slots.RefillResponse
 	if err := c.doCtx(ctx, http.MethodPost, PostBotSlotsRefill, "", body, &resp); err != nil {
 		return slots.RefillResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) CurrencyTop(ctx context.Context, channelTwitchID string) (slots.LeaderboardResponse, error) {
+	q := url.Values{}
+	q.Set("channel_twitch_id", channelTwitchID)
+	var resp slots.LeaderboardResponse
+	if err := c.doCtx(ctx, http.MethodGet, GetBotCurrencyTop, q.Encode(), nil, &resp); err != nil {
+		return slots.LeaderboardResponse{}, err
 	}
 	return resp, nil
 }

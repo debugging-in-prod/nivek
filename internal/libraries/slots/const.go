@@ -34,6 +34,9 @@ const (
 	DefaultPayout = int64(200)
 	// DefaultRefill is what !refill grants a chatter whose balance is 0.
 	DefaultRefill = int64(100)
+	// LeaderboardSize is how many chatters !top lists. Small on purpose: the
+	// reply is one chat line and must stay well under Twitch's length limit.
+	LeaderboardSize = 5
 )
 
 const (
@@ -178,6 +181,19 @@ type RefillResult struct {
 	UnitName string
 }
 
+// LeaderboardEntry is one chatter on a channel's !top list.
+type LeaderboardEntry struct {
+	ChatterLogin string `json:"chatter_login"`
+	Balance      int64  `json:"balance"`
+}
+
+// LeaderboardResult is a channel's top balances, highest first, at most
+// LeaderboardSize entries, zero balances excluded.
+type LeaderboardResult struct {
+	Entries  []LeaderboardEntry
+	UnitName string
+}
+
 // Wire types shared by the core-api bot endpoints and api.CoreAPIClient.
 
 // SpinRequest is the body of POST /bot/slots/spin.
@@ -235,4 +251,11 @@ type RefillResponse struct {
 	Balance  int64  `json:"balance"`
 	Amount   int64  `json:"amount"`
 	UnitName string `json:"unit_name"`
+}
+
+// LeaderboardResponse is the response of GET /bot/balance/top
+// (?channel_twitch_id=...). Entries is never null.
+type LeaderboardResponse struct {
+	Entries  []LeaderboardEntry `json:"entries"`
+	UnitName string             `json:"unit_name"`
 }
