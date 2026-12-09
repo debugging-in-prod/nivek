@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,6 +126,42 @@ func TestParseNotificationRedemption(t *testing.T) {
 	}
 	if payload.RewardTitle != "Granades!" || payload.RewardCost != 250 || payload.UserInput != "go on then" {
 		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	// No event.id in this body: the additive field must stay off the wire so
+	// the payload is byte-for-byte what overlays saw before it existed.
+	if strings.Contains(string(in.Payload), "redemption_id") {
+		t.Fatalf("empty redemption_id was serialised: %s", in.Payload)
+	}
+}
+
+func TestParseNotificationRedemptionCarriesRedemptionID(t *testing.T) {
+	body := `{
+		"subscription": {"type":"channel.channel_points_custom_reward_redemption.add",
+		                 "condition":{"broadcaster_user_id":"443367221"}},
+		"event": {"id":"17fa2df1-ad76-4804-bfa5-a40ef63efe63",
+		          "user_id":"99","user_login":"viewer","user_name":"Viewer",
+		          "user_input":"","status":"unfulfilled",
+		          "reward":{"id":"r1","title":"Coins","cost":100}}
+	}`
+	header := http.Header{}
+	header.Set(twitchsig.HeaderMessageID, "msg-redeem-2")
+
+	in, err := ParseNotification(header, []byte(body))
+	if err != nil {
+		t.Fatalf("ParseNotification: %v", err)
+	}
+	var payload RedemptionPayload
+	if err := json.Unmarshal(in.Payload, &payload); err != nil {
+		t.Fatalf("payload did not round trip: %v", err)
+	}
+	if payload.RedemptionID != "17fa2df1-ad76-4804-bfa5-a40ef63efe63" {
+		t.Fatalf("redemption id = %q", payload.RedemptionID)
+	}
+	if payload.RewardID != "r1" || payload.RewardCost != 100 || payload.Status != "unfulfilled" || payload.UserID != "99" {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	if !strings.Contains(string(in.Payload), `"redemption_id":"17fa2df1-ad76-4804-bfa5-a40ef63efe63"`) {
+		t.Fatalf("redemption_id missing from wire payload: %s", in.Payload)
 	}
 }
 

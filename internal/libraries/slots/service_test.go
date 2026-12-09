@@ -21,6 +21,8 @@ type fakeStore struct {
 	balances map[string]int64
 	ledger   []LedgerEntry
 	txErr    error // returned by the next AppendLedger, to test rollback
+	// channelPoints backs LoadChannelPointsSettings (channel_points_test.go).
+	channelPoints map[string]ChannelPointsSettings
 }
 
 func newFakeStore() *fakeStore {

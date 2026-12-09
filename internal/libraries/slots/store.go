@@ -16,6 +16,10 @@ type Store interface {
 	// LoadSettings returns the channel's stored settings row; found is false
 	// when the channel has none (the normal case: defaults apply).
 	LoadSettings(ctx context.Context, channelTwitchID string) (row Settings, found bool, err error)
+	// LoadChannelPointsSettings returns the channel-points columns of the
+	// settings row (see channel_points.go). It is a separate query so !slots,
+	// !balance and !refill never select those columns.
+	LoadChannelPointsSettings(ctx context.Context, channelTwitchID string) (row ChannelPointsSettings, found bool, err error)
 	// InTx runs fn inside one transaction. fn's Tx calls all commit or roll
 	// back together. fn may be re-run if the driver retries the transaction,
 	// so it must not keep state across calls.
@@ -35,6 +39,10 @@ type Tx interface {
 	SetBalance(channelTwitchID, chatterTwitchID, chatterLogin string, balance int64) error
 	// AppendLedger records one audit row.
 	AppendLedger(e LedgerEntry) error
+	// AppendRedemptionLedger records one audit row carrying e.RedemptionID
+	// unless a row for (channel, redemption id) already exists. inserted is
+	// false for such a duplicate, and then nothing was written.
+	AppendRedemptionLedger(e LedgerEntry) (inserted bool, err error)
 }
 
 type dbStore struct {

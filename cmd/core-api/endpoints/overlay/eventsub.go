@@ -7,9 +7,11 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/sirupsen/logrus"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/coreconfig"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/slots"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/twitchsig"
 )
 
@@ -34,14 +36,40 @@ const maxWebhookBody = 256 << 10
 // the same broadcasters uses (the extension and !slots endpoints), or two
 // producers could push seq N+1 before seq N; routes/register.go builds one and
 // hands it to all of them.
+//
+// After a channel-point redemption is ingested and pushed, the same request
+// credits nivek coins for it when the broadcaster opted in (creditRedemption;
+// the rule lives in the slots package, channel_points.go). The overlay
+// forwarding is unaffected either way.
 func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
-	return func(c echo.Context) error {
+	secret := func() (string, bool) {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
+		return cfg.OverlayEventSubSecret, ok
+	}
+	return eventSubHandler(secret, svc.Logger(), relay, registry, ingestLocks, slots.NewChannelPointsService(svc))
+}
+
+// eventSubIngester is the part of overlayrelay.Service the webhook uses.
+type eventSubIngester interface {
+	Ingest(in overlayrelay.Incoming) (overlayrelay.Event, bool, error)
+}
+
+// eventSubPusher is the part of *overlayrelay.Registry the webhook uses.
+type eventSubPusher interface {
+	Push(userID int, frame overlayrelay.ServerFrame)
+}
+
+// eventSubHandler is NewEventSubEndpoint with its dependencies injected, so
+// tests can drive it without a database. secret returns the configured
+// OVERLAY_EVENTSUB_SECRET; ok is false when the config is not core-api's.
+func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, relay eventSubIngester, registry eventSubPusher, ingestLocks *overlayrelay.KeyedMutex, credits redemptionCreditor) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		eventSubSecret, ok := secret()
 		if !ok {
 			return c.NoContent(http.StatusInternalServerError)
 		}
-		if cfg.OverlayEventSubSecret == "" {
-			svc.Logger().Warn("overlay eventsub called but OVERLAY_EVENTSUB_SECRET is unset")
+		if eventSubSecret == "" {
+			logger.Warn("overlay eventsub called but OVERLAY_EVENTSUB_SECRET is unset")
 			return c.NoContent(http.StatusServiceUnavailable)
 		}
 
@@ -53,7 +81,7 @@ func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, reg
 		}
 
 		header := c.Request().Header
-		if !twitchsig.Verify(header, raw, cfg.OverlayEventSubSecret) {
+		if !twitchsig.Verify(header, raw, eventSubSecret) {
 			// Deliberately terse: a caller who cannot sign gets no detail about
 			// why, and this is the one route an unauthenticated internet can
 			// reach.
@@ -67,14 +95,14 @@ func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, reg
 		case overlayrelay.MessageTypeVerification:
 			challenge, err := overlayrelay.Challenge(raw)
 			if err != nil {
-				svc.Logger().Errorf("overlay eventsub verification: %s", err.Error())
+				logger.Errorf("overlay eventsub verification: %s", err.Error())
 				return c.NoContent(http.StatusBadRequest)
 			}
 			// Twitch wants the challenge echoed as raw text, byte for byte.
 			return c.String(http.StatusOK, challenge)
 
 		case overlayrelay.MessageTypeRevocation:
-			svc.Logger().Warnf("overlay eventsub subscription revoked: type=%s", header.Get(overlayrelay.HeaderSubscriptionType))
+			logger.Warnf("overlay eventsub subscription revoked: type=%s", header.Get(overlayrelay.HeaderSubscriptionType))
 			return c.NoContent(http.StatusNoContent)
 		}
 
@@ -82,7 +110,7 @@ func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, reg
 		// debug so the shape can be re-checked if Twitch changes it, without
 		// spamming info logs now that the parser is confirmed.
 		if header.Get(overlayrelay.HeaderSubscriptionType) == overlayrelay.SubTypePowerUp {
-			svc.Logger().Debugf("overlay eventsub power-up raw event: %s", string(raw))
+			logger.Debugf("overlay eventsub power-up raw event: %s", string(raw))
 		}
 
 		incoming, err := overlayrelay.ParseNotification(header, raw)
@@ -91,43 +119,62 @@ func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, reg
 				// Acknowledge: retrying will not make us support it, and an
 				// error response counts toward Twitch disabling the
 				// subscription.
-				svc.Logger().Debugf("overlay eventsub: %s", err.Error())
+				logger.Debugf("overlay eventsub: %s", err.Error())
 				return c.NoContent(http.StatusNoContent)
 			}
-			svc.Logger().Errorf("overlay eventsub parse: %s", err.Error())
+			logger.Errorf("overlay eventsub parse: %s", err.Error())
 			return c.NoContent(http.StatusBadRequest)
 		}
 
-		// Persist and fan out synchronously. Twitch allows a few seconds and
-		// this is one indexed insert; doing it inline means a 2xx genuinely
-		// promises the event is durable, so Twitch's retry remains a real
-		// safety net rather than something we have already discarded.
-		//
-		// Hold the broadcaster's ingest lock across append+push so concurrent
-		// deliveries for the same channel push in seq order; releasing only after
-		// the push (not just the append) is what keeps the outbox ordered.
-		unlock := ingestLocks.Lock(incoming.BroadcasterUserID)
-		defer unlock()
-
-		event, isNew, err := relay.Ingest(incoming)
-		if err != nil {
-			if errors.Is(err, overlayrelay.ErrUnknownBroadcaster) {
-				svc.Logger().Warnf("overlay eventsub: %s", err.Error())
-				return c.NoContent(http.StatusNoContent)
-			}
-			// 5xx asks Twitch to retry, which is what we want for a transient
-			// database failure.
-			svc.Logger().Errorf("overlay eventsub ingest: %s", err.Error())
-			return c.NoContent(http.StatusInternalServerError)
+		if status, done := ingestAndPush(logger, relay, registry, ingestLocks, incoming); done {
+			return c.NoContent(status)
 		}
 
-		if isNew {
-			registry.Push(event.UserId, overlayrelay.ServerFrame{
-				Type:  overlayrelay.MsgEvent,
-				Event: &event,
-			})
+		// Channel points -> coins. Runs after the event is durable and pushed,
+		// outside the ingest lock, and regardless of whether the ingest was new:
+		// a Twitch retry after a failed credit must still pay, and the
+		// per-redemption idempotency key (not the message id) stops a double
+		// credit.
+		if incoming.Kind == overlayrelay.KindRedemption {
+			return c.NoContent(creditRedemption(c.Request().Context(), logger, credits, incoming))
 		}
 
 		return c.NoContent(http.StatusNoContent)
 	}
+}
+
+// ingestAndPush persists the event and fans it out synchronously. Twitch
+// allows a few seconds and this is one indexed insert; doing it inline means a
+// 2xx genuinely promises the event is durable, so Twitch's retry remains a
+// real safety net rather than something we have already discarded.
+//
+// It holds the broadcaster's ingest lock across append+push so concurrent
+// deliveries for the same channel push in seq order; releasing only after the
+// push (not just the append) is what keeps the outbox ordered.
+//
+// done is true when the handler must respond with status right away (an
+// unknown broadcaster or an ingest failure).
+func ingestAndPush(logger logrus.FieldLogger, relay eventSubIngester, registry eventSubPusher, ingestLocks *overlayrelay.KeyedMutex, incoming overlayrelay.Incoming) (status int, done bool) {
+	unlock := ingestLocks.Lock(incoming.BroadcasterUserID)
+	defer unlock()
+
+	event, isNew, err := relay.Ingest(incoming)
+	if err != nil {
+		if errors.Is(err, overlayrelay.ErrUnknownBroadcaster) {
+			logger.Warnf("overlay eventsub: %s", err.Error())
+			return http.StatusNoContent, true
+		}
+		// 5xx asks Twitch to retry, which is what we want for a transient
+		// database failure.
+		logger.Errorf("overlay eventsub ingest: %s", err.Error())
+		return http.StatusInternalServerError, true
+	}
+
+	if isNew {
+		registry.Push(event.UserId, overlayrelay.ServerFrame{
+			Type:  overlayrelay.MsgEvent,
+			Event: &event,
+		})
+	}
+	return http.StatusNoContent, false
 }

@@ -129,6 +129,10 @@ type LedgerEntry struct {
 	BalanceAfter    int64
 	Reason          string
 	SpinID          *string
+	// RedemptionID is the Twitch channel-point redemption id. Only
+	// Tx.AppendRedemptionLedger writes it (AppendLedger ignores it), so code
+	// paths other than the redemption credit never touch the column.
+	RedemptionID *string
 }
 
 // SpinResult is the outcome of one !slots. For StatusInsufficientFunds and
