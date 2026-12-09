@@ -227,6 +227,15 @@ CREATE TABLE IF NOT EXISTS nivek.channel_currency_ledger (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Channel points -> coins idempotency (mirrors
+-- database/prod-apply-channel-points-coins.sql): a redemption credit carries
+-- its Twitch redemption id, and the partial unique index allows one credit per
+-- (channel, redemption id). Other rows leave redemption_id NULL.
+ALTER TABLE nivek.channel_currency_ledger ADD COLUMN IF NOT EXISTS redemption_id TEXT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS channel_currency_ledger_redemption_uniq
+  ON nivek.channel_currency_ledger (channel_twitch_id, redemption_id)
+  WHERE redemption_id IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS channel_currency_ledger_chatter_idx
   ON nivek.channel_currency_ledger (channel_twitch_id, chatter_twitch_id, created_at);
 
@@ -242,6 +251,12 @@ CREATE TABLE IF NOT EXISTS nivek.channel_currency_settings (
     slots_enabled     BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Channel points buy coins (mirrors database/prod-apply-channel-points-coins.sql).
+-- Opt-in: channel_points_reward_id NULL/blank = off. A redemption of exactly
+-- that reward credits floor(reward cost / channel_points_per_coin) coins.
+ALTER TABLE nivek.channel_currency_settings ADD COLUMN IF NOT EXISTS channel_points_reward_id TEXT NULL;
+ALTER TABLE nivek.channel_currency_settings ADD COLUMN IF NOT EXISTS channel_points_per_coin INTEGER NOT NULL DEFAULT 100
+    CHECK (channel_points_per_coin > 0);
 
 -- Migrate the bot's original hardcoded self-promo (previously a Go ticker in
 -- twitchbot.runPromotionMessageLoop) into a normal promo row so every recurring

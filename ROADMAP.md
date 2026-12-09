@@ -23,12 +23,25 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#slots)).
 - `!balance`: replies with the chatter's balance.
 - `!refill`: grants 100 only when the chatter's balance is exactly 0.
+- Channel points buy coins (opt-in per channel). A streamer names one of their
+  channel point rewards in `channel_currency_settings.channel_points_reward_id`
+  (set by SQL; NULL or blank means off). Redeeming exactly that reward credits
+  `floor(reward cost / channel_points_per_coin)` coins (default 100 points = 1
+  coin; the remainder is discarded, and a reward cheaper than the rate credits
+  nothing). Only `unfulfilled`/`fulfilled` redemptions count. Each redemption
+  is credited at most once, keyed by (channel, redemption id). Nothing is
+  posted to chat; the coins show in `!balance`. Redemptions only reach nivek for
+  broadcasters with an active overlay device, because the overlay's EventSub
+  subscription delivers them. Rule and details:
+  `internal/libraries/slots/channel_points.go`.
 - Deploy order: [docs/deploy-runbook.md](docs/deploy-runbook.md#feature-rollout-slots--bonus-currency).
 
 **Follow-ups:**
 
 - Overlay slot animation (separate overlay PR, consumes the `slots` payload).
 - Settings dashboard UI for `channel_currency_settings` (unit name, amounts,
-  odds, enable/disable). Today the settings are table-only.
-- Optional channel-point reward that buys currency.
+  odds, enable/disable, channel points reward and rate). Today the settings
+  are table-only.
+- Channel points without an overlay device: redemptions currently arrive only
+  through the overlay's EventSub subscription.
 - Leaderboard command.
