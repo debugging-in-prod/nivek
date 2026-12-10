@@ -1,0 +1,299 @@
+package bitsgoals
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/lib/pq"
+	"github.com/upper/db/v4"
+)
+
+const (
+	// pgUniqueViolation is the Postgres SQLSTATE for a unique-constraint
+	// violation.
+	pgUniqueViolation = "23505"
+	// activeGoalIndex is the partial unique index allowing one active goal per
+	// channel (database/prod-apply-bits-goals.sql).
+	activeGoalIndex = "bits_goal_one_active_uniq"
+)
+
+// Store is the database side of Bits goals. dbStore implements it over
+// Postgres.
+type Store interface {
+	// CreateGoal starts a new active goal for the channel. title and effectKey
+	// are trimmed. It returns ErrActiveGoalExists when the channel already has
+	// an active goal, and an ErrInvalid-wrapped error for bad input.
+	CreateGoal(ctx context.Context, channelTwitchID, title string, target int64, effectKey string) (Goal, error)
+	// GetActive returns the channel's active goal; found is false when there
+	// is none.
+	GetActive(ctx context.Context, channelTwitchID string) (goal Goal, found bool, err error)
+	// Cancel moves the channel's active goal to cancelled and returns it. It
+	// returns ErrNoActiveGoal when there is none; unlocked goals are never
+	// touched.
+	Cancel(ctx context.Context, channelTwitchID string) (Goal, error)
+	// TopContributors returns up to limit chatters by total Bits toward the
+	// goal: see dbStore.TopContributors for the order.
+	TopContributors(ctx context.Context, goalID int64, limit int) ([]Contributor, error)
+	// InTx runs fn inside one transaction. fn may be re-run if the driver
+	// retries the transaction, so it must not keep state across calls.
+	InTx(ctx context.Context, fn func(tx Tx) error) error
+}
+
+// Tx is the set of goal operations available inside one transaction.
+type Tx interface {
+	// AddContribution counts c toward goal c.GoalID; see dbTx.AddContribution.
+	AddContribution(c Contribution) (AddResult, error)
+}
+
+type dbStore struct {
+	sess db.Session
+}
+
+// NewStore wraps a database session.
+func NewStore(sess db.Session) Store {
+	return &dbStore{sess: sess}
+}
+
+// NewTx wraps a session that is already inside a transaction (the sess an
+// upper/db TxContext callback receives), so a caller can count a contribution
+// in the same transaction as its own writes.
+func NewTx(ctx context.Context, sess db.Session) Tx {
+	return &dbTx{ctx: ctx, sess: sess}
+}
+
+// goalColumns is the column list every goal query returns, in scanGoal order.
+const goalColumns = `id, channel_twitch_id, title, target, effect_key, status, current, created_at, unlocked_at`
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanGoal(r rowScanner) (Goal, error) {
+	var g Goal
+	var unlockedAt sql.NullTime
+	if err := r.Scan(&g.ID, &g.ChannelTwitchID, &g.Title, &g.Target, &g.EffectKey,
+		&g.Status, &g.Current, &g.CreatedAt, &unlockedAt); err != nil {
+		return Goal{}, err
+	}
+	if unlockedAt.Valid {
+		t := unlockedAt.Time
+		g.UnlockedAt = &t
+	}
+	return g, nil
+}
+
+func isActiveGoalConflict(err error) bool {
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == pgUniqueViolation && pqErr.Constraint == activeGoalIndex
+}
+
+// CreateGoal relies on the partial unique index rather than a check-then-insert,
+// so two concurrent creates for one channel cannot both succeed: the loser's
+// unique violation is translated to ErrActiveGoalExists.
+func (s *dbStore) CreateGoal(ctx context.Context, channelTwitchID, title string, target int64, effectKey string) (Goal, error) {
+	title = strings.TrimSpace(title)
+	effectKey = strings.TrimSpace(effectKey)
+	if err := validateGoal(channelTwitchID, title, target, effectKey); err != nil {
+		return Goal{}, err
+	}
+	q := `
+		INSERT INTO nivek.bits_goal (channel_twitch_id, title, target, effect_key)
+		VALUES ($1, $2, $3, $4)
+		RETURNING ` + goalColumns
+	row, err := s.sess.SQL().QueryRowContext(ctx, q, channelTwitchID, title, target, effectKey)
+	if err != nil {
+		return Goal{}, s.createErr(channelTwitchID, err)
+	}
+	g, err := scanGoal(row)
+	if err != nil {
+		return Goal{}, s.createErr(channelTwitchID, err)
+	}
+	return g, nil
+}
+
+func (s *dbStore) createErr(channelTwitchID string, err error) error {
+	if isActiveGoalConflict(err) {
+		return fmt.Errorf("create bits goal %s: %w", channelTwitchID, ErrActiveGoalExists)
+	}
+	return fmt.Errorf("create bits goal %s: %w", channelTwitchID, err)
+}
+
+func (s *dbStore) GetActive(ctx context.Context, channelTwitchID string) (Goal, bool, error) {
+	q := `SELECT ` + goalColumns + `
+		  FROM nivek.bits_goal
+		 WHERE channel_twitch_id = $1 AND status = 'active'`
+	row, err := s.sess.SQL().QueryRowContext(ctx, q, channelTwitchID)
+	if err != nil {
+		return Goal{}, false, fmt.Errorf("get active bits goal %s: %w", channelTwitchID, err)
+	}
+	g, err := scanGoal(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Goal{}, false, nil
+		}
+		return Goal{}, false, fmt.Errorf("get active bits goal %s: %w", channelTwitchID, err)
+	}
+	return g, true, nil
+}
+
+// Cancel is a single conditional UPDATE: it only ever matches the active row,
+// so an unlocked (or already cancelled) goal is never changed. A concurrent
+// contribution holding the goal's row lock makes this wait; if that
+// contribution unlocks the goal, the re-checked WHERE no longer matches and
+// Cancel returns ErrNoActiveGoal.
+func (s *dbStore) Cancel(ctx context.Context, channelTwitchID string) (Goal, error) {
+	q := `
+		UPDATE nivek.bits_goal
+		   SET status = 'cancelled'
+		 WHERE channel_twitch_id = $1 AND status = 'active'
+		RETURNING ` + goalColumns
+	row, err := s.sess.SQL().QueryRowContext(ctx, q, channelTwitchID)
+	if err != nil {
+		return Goal{}, fmt.Errorf("cancel bits goal %s: %w", channelTwitchID, err)
+	}
+	g, err := scanGoal(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Goal{}, fmt.Errorf("cancel bits goal %s: %w", channelTwitchID, ErrNoActiveGoal)
+		}
+		return Goal{}, fmt.Errorf("cancel bits goal %s: %w", channelTwitchID, err)
+	}
+	return g, nil
+}
+
+// TopContributors sums Bits per chatter for the goal, ordered by total DESC,
+// then by earliest first contribution, then chatter_twitch_id ASC, so the
+// order is fully deterministic. Tied chatters get consecutive places. The
+// login shown is the chatter's most recent one. Read-only; the
+// bits_goal_contribution_goal_idx index serves the filter.
+func (s *dbStore) TopContributors(ctx context.Context, goalID int64, limit int) ([]Contributor, error) {
+	if limit <= 0 {
+		return []Contributor{}, nil
+	}
+	const q = `
+		SELECT chatter_twitch_id,
+		       (array_agg(chatter_login ORDER BY created_at DESC, id DESC))[1],
+		       SUM(bits)::BIGINT
+		  FROM nivek.bits_goal_contribution
+		 WHERE goal_id = $1
+		 GROUP BY chatter_twitch_id
+		 ORDER BY SUM(bits) DESC, MIN(created_at) ASC, chatter_twitch_id ASC
+		 LIMIT $2`
+	rows, err := s.sess.SQL().QueryContext(ctx, q, goalID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("top bits goal contributors %d: %w", goalID, err)
+	}
+	defer rows.Close()
+	out := make([]Contributor, 0, limit)
+	for rows.Next() {
+		var c Contributor
+		if err := rows.Scan(&c.ChatterTwitchID, &c.ChatterLogin, &c.Bits); err != nil {
+			return nil, fmt.Errorf("top bits goal contributors %d: %w", goalID, err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("top bits goal contributors %d: %w", goalID, err)
+	}
+	return out, nil
+}
+
+func (s *dbStore) InTx(ctx context.Context, fn func(tx Tx) error) error {
+	return s.sess.TxContext(ctx, func(sess db.Session) error {
+		return fn(&dbTx{ctx: ctx, sess: sess})
+	}, nil)
+}
+
+type dbTx struct {
+	ctx  context.Context
+	sess db.Session
+}
+
+// AddContribution counts one Bits event toward a goal, inside the caller's
+// transaction:
+//
+//  1. Lock the goal row (SELECT ... FOR UPDATE), so concurrent contributions
+//     to one goal serialise and exactly one of them can unlock it.
+//  2. If the goal is not active (unlocked or cancelled), return its state with
+//     Counted false and write nothing. The contribution is deliberately NOT
+//     recorded: it never counted toward anything, and a goal's contribution
+//     rows always sum to its current.
+//  3. INSERT the contribution ON CONFLICT (source_event_id) DO NOTHING. No row
+//     back means the event was already counted (a replay): Counted false,
+//     nothing changes.
+//  4. Add the Bits to current; when current reaches target, set status
+//     'unlocked' and unlocked_at in the same UPDATE. Overshoot is kept in
+//     current. JustUnlocked is true only for this one call, because every
+//     later call stops at step 2.
+//
+// Progress never goes down: current is only ever increased, by a positive
+// amount, and only while the goal is active.
+func (t *dbTx) AddContribution(c Contribution) (AddResult, error) {
+	if err := validateContribution(c); err != nil {
+		return AddResult{}, err
+	}
+
+	lockQ := `SELECT ` + goalColumns + `
+		  FROM nivek.bits_goal
+		 WHERE id = $1
+		   FOR UPDATE`
+	row, err := t.sess.SQL().QueryRowContext(t.ctx, lockQ, c.GoalID)
+	if err != nil {
+		return AddResult{}, fmt.Errorf("lock bits goal %d: %w", c.GoalID, err)
+	}
+	goal, err := scanGoal(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return AddResult{}, fmt.Errorf("lock bits goal %d: %w", c.GoalID, ErrGoalNotFound)
+		}
+		return AddResult{}, fmt.Errorf("lock bits goal %d: %w", c.GoalID, err)
+	}
+	if goal.Status != StatusActive {
+		return AddResult{Goal: goal}, nil
+	}
+
+	const insQ = `
+		INSERT INTO nivek.bits_goal_contribution
+		       (goal_id, source_event_id, chatter_twitch_id, chatter_login, bits, source)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (source_event_id) DO NOTHING
+		RETURNING id`
+	row, err = t.sess.SQL().QueryRowContext(t.ctx, insQ,
+		c.GoalID, c.SourceEventID, c.ChatterTwitchID, c.ChatterLogin, c.Bits, c.Source)
+	if err != nil {
+		return AddResult{}, fmt.Errorf("insert bits goal contribution %d/%s: %w", c.GoalID, c.SourceEventID, err)
+	}
+	var contributionID int64
+	if err := row.Scan(&contributionID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return AddResult{Goal: goal}, nil
+		}
+		return AddResult{}, fmt.Errorf("insert bits goal contribution %d/%s: %w", c.GoalID, c.SourceEventID, err)
+	}
+
+	updQ := `
+		UPDATE nivek.bits_goal
+		   SET current     = current + $2,
+		       status      = CASE WHEN current + $2 >= target THEN 'unlocked' ELSE status END,
+		       unlocked_at = CASE WHEN current + $2 >= target THEN now() ELSE unlocked_at END
+		 WHERE id = $1 AND status = 'active'
+		RETURNING ` + goalColumns
+	row, err = t.sess.SQL().QueryRowContext(t.ctx, updQ, c.GoalID, c.Bits)
+	if err != nil {
+		return AddResult{}, fmt.Errorf("add bits to goal %d: %w", c.GoalID, err)
+	}
+	updated, err := scanGoal(row)
+	if err != nil {
+		// sql.ErrNoRows cannot happen while we hold the row lock on an active
+		// goal; any error here rolls the contribution insert back with it.
+		return AddResult{}, fmt.Errorf("add bits to goal %d: %w", c.GoalID, err)
+	}
+	return AddResult{
+		Goal:         updated,
+		Counted:      true,
+		JustUnlocked: updated.Status == StatusUnlocked,
+	}, nil
+}

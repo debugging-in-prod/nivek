@@ -271,6 +271,42 @@ ALTER TABLE nivek.channel_currency_settings ADD COLUMN IF NOT EXISTS channel_poi
 ALTER TABLE nivek.channel_currency_settings ADD COLUMN IF NOT EXISTS channel_points_per_coin INTEGER NOT NULL DEFAULT 100
     CHECK (channel_points_per_coin > 0);
 
+-- Group Bits goals, storage only (mirrors database/prod-apply-bits-goals.sql).
+-- At most one 'active' goal per channel (partial unique index); 'unlocked' and
+-- 'cancelled' are terminal. current only grows. A contribution counts at most
+-- once per source_event_id.
+CREATE TABLE IF NOT EXISTS nivek.bits_goal (
+    id                BIGSERIAL PRIMARY KEY,
+    channel_twitch_id VARCHAR(64) NOT NULL,
+    title             TEXT NOT NULL CHECK (title <> ''),
+    target            BIGINT NOT NULL CHECK (target > 0),
+    effect_key        TEXT NOT NULL DEFAULT '',
+    status            TEXT NOT NULL DEFAULT 'active'
+                      CHECK (status IN ('active', 'unlocked', 'cancelled')),
+    current           BIGINT NOT NULL DEFAULT 0 CHECK (current >= 0),
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    unlocked_at       TIMESTAMPTZ NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS bits_goal_one_active_uniq
+  ON nivek.bits_goal (channel_twitch_id)
+  WHERE status = 'active';
+
+CREATE TABLE IF NOT EXISTS nivek.bits_goal_contribution (
+    id                BIGSERIAL PRIMARY KEY,
+    goal_id           BIGINT NOT NULL REFERENCES nivek.bits_goal (id),
+    source_event_id   TEXT NOT NULL,
+    chatter_twitch_id VARCHAR(64) NOT NULL,
+    chatter_login     VARCHAR(50) NOT NULL DEFAULT '',
+    bits              BIGINT NOT NULL CHECK (bits > 0),
+    source            TEXT NOT NULL CHECK (source IN ('cheer', 'power_up', 'extension')),
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT bits_goal_contribution_source_event_uniq UNIQUE (source_event_id)
+);
+
+CREATE INDEX IF NOT EXISTS bits_goal_contribution_goal_idx
+  ON nivek.bits_goal_contribution (goal_id);
+
 -- Migrate the bot's original hardcoded self-promo (previously a Go ticker in
 -- twitchbot.runPromotionMessageLoop) into a normal promo row so every recurring
 -- message flows through one path. Idempotent on the leading message text.

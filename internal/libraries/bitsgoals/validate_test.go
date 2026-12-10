@@ -1,0 +1,122 @@
+package bitsgoals
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/lib/pq"
+)
+
+func TestValidateGoal(t *testing.T) {
+	tests := []struct {
+		name      string
+		channel   string
+		title     string
+		target    int64
+		effectKey string
+		ok        bool
+	}{
+		{"valid", "123", "Confetti", 500, "confetti", true},
+		{"empty effect key allowed", "123", "Confetti", 1, "", true},
+		{"max title runes", "123", strings.Repeat("é", MaxTitleLen), MaxTarget, "", true},
+		{"empty channel", "", "Confetti", 500, "", false},
+		{"long channel", strings.Repeat("1", MaxIDLen+1), "Confetti", 500, "", false},
+		{"empty title", "123", "", 500, "", false},
+		{"long title", "123", strings.Repeat("a", MaxTitleLen+1), 500, "", false},
+		{"zero target", "123", "Confetti", 0, "", false},
+		{"negative target", "123", "Confetti", -5, "", false},
+		{"target over cap", "123", "Confetti", MaxTarget + 1, "", false},
+		{"long effect key", "123", "Confetti", 500, strings.Repeat("k", MaxEffectKeyLen+1), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateGoal(tc.channel, tc.title, tc.target, tc.effectKey)
+			if tc.ok && err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if !tc.ok && !errors.Is(err, ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
+
+func TestValidateContribution(t *testing.T) {
+	valid := Contribution{GoalID: 1, SourceEventID: "evt-1", ChatterTwitchID: "u1", ChatterLogin: "alice", Bits: 100, Source: SourceCheer}
+	tests := []struct {
+		name   string
+		mutate func(c *Contribution)
+		ok     bool
+	}{
+		{"valid cheer", func(c *Contribution) {}, true},
+		{"valid power_up", func(c *Contribution) { c.Source = SourcePowerUp }, true},
+		{"valid extension", func(c *Contribution) { c.Source = SourceExtension }, true},
+		{"empty login allowed", func(c *Contribution) { c.ChatterLogin = "" }, true},
+		{"zero goal id", func(c *Contribution) { c.GoalID = 0 }, false},
+		{"empty event id", func(c *Contribution) { c.SourceEventID = "" }, false},
+		{"blank event id", func(c *Contribution) { c.SourceEventID = "  " }, false},
+		{"long event id", func(c *Contribution) { c.SourceEventID = strings.Repeat("e", MaxSourceEventIDLen+1) }, false},
+		{"empty chatter id", func(c *Contribution) { c.ChatterTwitchID = "" }, false},
+		{"long chatter id", func(c *Contribution) { c.ChatterTwitchID = strings.Repeat("1", MaxIDLen+1) }, false},
+		{"long login", func(c *Contribution) { c.ChatterLogin = strings.Repeat("a", MaxLoginLen+1) }, false},
+		{"zero bits", func(c *Contribution) { c.Bits = 0 }, false},
+		{"negative bits", func(c *Contribution) { c.Bits = -1 }, false},
+		{"bits over cap", func(c *Contribution) { c.Bits = MaxBits + 1 }, false},
+		{"unknown source", func(c *Contribution) { c.Source = "sub" }, false},
+		{"empty source", func(c *Contribution) { c.Source = "" }, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := valid
+			tc.mutate(&c)
+			err := validateContribution(c)
+			if tc.ok && err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+			if !tc.ok && !errors.Is(err, ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+}
+
+func TestIsActiveGoalConflict(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"active index violation", &pq.Error{Code: pgUniqueViolation, Constraint: activeGoalIndex}, true},
+		{"wrapped", fmt.Errorf("insert: %w", &pq.Error{Code: pgUniqueViolation, Constraint: activeGoalIndex}), true},
+		{"other unique index", &pq.Error{Code: pgUniqueViolation, Constraint: "bits_goal_pkey"}, false},
+		{"other code", &pq.Error{Code: "23514", Constraint: activeGoalIndex}, false},
+		{"plain error", errors.New("boom"), false},
+		{"nil", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isActiveGoalConflict(tc.err); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Invalid input is rejected before any SQL runs, so a nil session is never
+// touched.
+func TestStoreRejectsInvalidInputWithoutDB(t *testing.T) {
+	s := &dbStore{}
+	if _, err := s.CreateGoal(t.Context(), "123", "   ", 100, ""); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("blank title: err = %v, want ErrInvalid", err)
+	}
+	tx := &dbTx{ctx: t.Context()}
+	if _, err := tx.AddContribution(Contribution{GoalID: 1, SourceEventID: "e", ChatterTwitchID: "u", Bits: 1, Source: "bogus"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad source: err = %v, want ErrInvalid", err)
+	}
+	got, err := s.TopContributors(t.Context(), 1, 0)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("limit 0 = %v, %v; want empty non-nil", got, err)
+	}
+}

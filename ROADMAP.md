@@ -47,3 +47,24 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   are table-only.
 - Channel points without an overlay device: redemptions currently arrive only
   through the overlay's EventSub subscription.
+
+## Group Bits goals
+
+A channel sets one Bits target; every cheer, power-up and Bits extension
+purchase in the channel adds to it, and the goal unlocks once at the target.
+
+**B1 (storage only, no behaviour yet):**
+
+- Tables `nivek.bits_goal` (at most one `active` goal per channel; `unlocked`
+  and `cancelled` are terminal, no re-arm) and `nivek.bits_goal_contribution`
+  (one row per counted event, unique `source_event_id` for idempotency).
+- Store in `internal/libraries/bitsgoals`: create / get active / cancel,
+  `AddContribution` inside a caller's transaction (row-locked; replays count
+  once; unlocks exactly once; contributions to a non-active goal are ignored
+  and not recorded), and top contributors.
+- Nothing calls it yet: no ingest, relay, bot command or endpoint.
+- Rollout: [docs/deploy-runbook.md](docs/deploy-runbook.md#feature-rollout-group-bits-goals).
+
+**Next:**
+
+- B2: wire Bits ingest (cheer, power-up, extension) to `AddContribution`.
