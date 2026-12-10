@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/lib/pq"
 	"github.com/upper/db/v4"
 )
@@ -85,9 +86,28 @@ func scanGoal(r rowScanner) (Goal, error) {
 	return g, nil
 }
 
+// isActiveGoalConflict reports whether err is a unique violation of the
+// one-active-goal-per-channel index.
+//
+// Sessions are opened through pgx's stdlib driver (conman.openPostgresSession),
+// so the real error is a *pgconn.PgError; *pq.Error is still accepted in case
+// a session is ever opened through lib/pq. If neither type is reachable via
+// errors.As (e.g. the driver error was flattened into a string), fall back to
+// matching the index name and SQLSTATE in the message.
 func isActiveGoalConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == pgUniqueViolation && pgErr.ConstraintName == activeGoalIndex
+	}
 	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && pqErr.Code == pgUniqueViolation && pqErr.Constraint == activeGoalIndex
+	if errors.As(err, &pqErr) {
+		return pqErr.Code == pgUniqueViolation && pqErr.Constraint == activeGoalIndex
+	}
+	msg := err.Error()
+	return strings.Contains(msg, activeGoalIndex) && strings.Contains(msg, "SQLSTATE "+pgUniqueViolation)
 }
 
 // CreateGoal relies on the partial unique index rather than a check-then-insert,

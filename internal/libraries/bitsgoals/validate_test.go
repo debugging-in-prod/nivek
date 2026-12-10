@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/lib/pq"
 )
 
@@ -88,10 +89,19 @@ func TestIsActiveGoalConflict(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{"active index violation", &pq.Error{Code: pgUniqueViolation, Constraint: activeGoalIndex}, true},
-		{"wrapped", fmt.Errorf("insert: %w", &pq.Error{Code: pgUniqueViolation, Constraint: activeGoalIndex}), true},
-		{"other unique index", &pq.Error{Code: pgUniqueViolation, Constraint: "bits_goal_pkey"}, false},
-		{"other code", &pq.Error{Code: "23514", Constraint: activeGoalIndex}, false},
+		// pgx (the driver conman actually uses) surfaces *pgconn.PgError.
+		{"pgx active index violation", &pgconn.PgError{Severity: "ERROR", Code: pgUniqueViolation, ConstraintName: activeGoalIndex, Message: `duplicate key value violates unique constraint "` + activeGoalIndex + `"`}, true},
+		{"pgx wrapped", fmt.Errorf("insert: %w", &pgconn.PgError{Code: pgUniqueViolation, ConstraintName: activeGoalIndex}), true},
+		{"pgx other unique index", &pgconn.PgError{Code: pgUniqueViolation, ConstraintName: "bits_goal_pkey"}, false},
+		{"pgx other code", &pgconn.PgError{Code: "23514", ConstraintName: activeGoalIndex}, false},
+		{"pq active index violation", &pq.Error{Code: pgUniqueViolation, Constraint: activeGoalIndex}, true},
+		{"pq wrapped", fmt.Errorf("insert: %w", &pq.Error{Code: pgUniqueViolation, Constraint: activeGoalIndex}), true},
+		{"pq other unique index", &pq.Error{Code: pgUniqueViolation, Constraint: "bits_goal_pkey"}, false},
+		{"pq other code", &pq.Error{Code: "23514", Constraint: activeGoalIndex}, false},
+		// Text fallback: the exact message seen in CI, with the type lost.
+		{"text fallback", errors.New(`ERROR: duplicate key value violates unique constraint "` + activeGoalIndex + `" (SQLSTATE 23505)`), true},
+		{"text other index", errors.New(`ERROR: duplicate key value violates unique constraint "bits_goal_pkey" (SQLSTATE 23505)`), false},
+		{"text index name but other code", errors.New(`ERROR: something about "` + activeGoalIndex + `" (SQLSTATE 23514)`), false},
 		{"plain error", errors.New("boom"), false},
 		{"nil", nil, false},
 	}
