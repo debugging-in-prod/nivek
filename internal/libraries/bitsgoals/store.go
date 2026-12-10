@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/lib/pq"
@@ -38,6 +39,10 @@ type Store interface {
 	// TopContributors returns up to limit chatters by total Bits toward the
 	// goal: see dbStore.TopContributors for the order.
 	TopContributors(ctx context.Context, goalID int64, limit int) ([]Contributor, error)
+	// GetDisplay returns the goal an overlay should draw for the channel: the
+	// active goal, else the most recently unlocked goal if it unlocked at or
+	// after unlockedSince. found is false when there is neither.
+	GetDisplay(ctx context.Context, channelTwitchID string, unlockedSince time.Time) (goal Goal, found bool, err error)
 	// InTx runs fn inside one transaction. fn may be re-run if the driver
 	// retries the transaction, so it must not keep state across calls.
 	InTx(ctx context.Context, fn func(tx Tx) error) error
@@ -45,6 +50,8 @@ type Store interface {
 
 // Tx is the set of goal operations available inside one transaction.
 type Tx interface {
+	// GetActive is Store.GetActive, read inside the transaction.
+	GetActive(channelTwitchID string) (goal Goal, found bool, err error)
 	// AddContribution counts c toward goal c.GoalID; see dbTx.AddContribution.
 	AddContribution(c Contribution) (AddResult, error)
 }
@@ -142,10 +149,18 @@ func (s *dbStore) createErr(channelTwitchID string, err error) error {
 }
 
 func (s *dbStore) GetActive(ctx context.Context, channelTwitchID string) (Goal, bool, error) {
+	return getActive(ctx, s.sess, channelTwitchID)
+}
+
+func (t *dbTx) GetActive(channelTwitchID string) (Goal, bool, error) {
+	return getActive(t.ctx, t.sess, channelTwitchID)
+}
+
+func getActive(ctx context.Context, sess db.Session, channelTwitchID string) (Goal, bool, error) {
 	q := `SELECT ` + goalColumns + `
 		  FROM nivek.bits_goal
 		 WHERE channel_twitch_id = $1 AND status = 'active'`
-	row, err := s.sess.SQL().QueryRowContext(ctx, q, channelTwitchID)
+	row, err := sess.SQL().QueryRowContext(ctx, q, channelTwitchID)
 	if err != nil {
 		return Goal{}, false, fmt.Errorf("get active bits goal %s: %w", channelTwitchID, err)
 	}
@@ -219,6 +234,31 @@ func (s *dbStore) TopContributors(ctx context.Context, goalID int64, limit int) 
 		return nil, fmt.Errorf("top bits goal contributors %d: %w", goalID, err)
 	}
 	return out, nil
+}
+
+// GetDisplay prefers the active goal (there is at most one); otherwise the
+// newest unlock no older than unlockedSince, so an overlay restarted just after
+// an unlock can still draw the full bar. Cancelled goals are never shown.
+// Read-only.
+func (s *dbStore) GetDisplay(ctx context.Context, channelTwitchID string, unlockedSince time.Time) (Goal, bool, error) {
+	q := `SELECT ` + goalColumns + `
+		  FROM nivek.bits_goal
+		 WHERE channel_twitch_id = $1
+		   AND (status = 'active' OR (status = 'unlocked' AND unlocked_at >= $2))
+		 ORDER BY (status = 'active') DESC, unlocked_at DESC NULLS LAST, id DESC
+		 LIMIT 1`
+	row, err := s.sess.SQL().QueryRowContext(ctx, q, channelTwitchID, unlockedSince)
+	if err != nil {
+		return Goal{}, false, fmt.Errorf("get display bits goal %s: %w", channelTwitchID, err)
+	}
+	g, err := scanGoal(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Goal{}, false, nil
+		}
+		return Goal{}, false, fmt.Errorf("get display bits goal %s: %w", channelTwitchID, err)
+	}
+	return g, true, nil
 }
 
 func (s *dbStore) InTx(ctx context.Context, fn func(tx Tx) error) error {

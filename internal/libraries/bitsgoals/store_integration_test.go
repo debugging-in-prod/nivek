@@ -338,3 +338,87 @@ func TestIntegrationBitsGoalTopContributors(t *testing.T) {
 		t.Fatalf("top 2 = %v, %v", got, err)
 	}
 }
+
+// TestIntegrationBitsGoalCountBitsAndDisplay covers the B2 additions: CountBits
+// inside a transaction (Tx.GetActive + AddContribution, namespaced ids,
+// anonymous pooling) and GetDisplay (active, else a recent unlock).
+func TestIntegrationBitsGoalCountBitsAndDisplay(t *testing.T) {
+	sess := integrationSession(t)
+	ch := uniqueChannels(t, sess, 1)[0]
+	ev := "it_bitsgoal_count_" + testTag() + "_"
+	ctx := context.Background()
+	store := NewStore(sess)
+	window := func() time.Time { return time.Now().Add(-10 * time.Minute) }
+
+	count := func(e BitsEvent) AddResult {
+		t.Helper()
+		var res AddResult
+		if err := store.InTx(ctx, func(tx Tx) error {
+			var err error
+			res, err = CountBits(tx, ch, e)
+			return err
+		}); err != nil {
+			t.Fatalf("count %+v: %v", e, err)
+		}
+		return res
+	}
+
+	// No goal: nothing counted, nothing shown.
+	if r := count(BitsEvent{Source: SourceCheer, EventID: ev + "0", ChatterTwitchID: "u1", Bits: 10}); r.Counted {
+		t.Fatalf("no goal counted: %+v", r)
+	}
+	if _, found, err := store.GetDisplay(ctx, ch, window()); err != nil || found {
+		t.Fatalf("display with no goal: found=%v err=%v", found, err)
+	}
+
+	g, err := store.CreateGoal(ctx, ch, "Count", 100, "fx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, found, err := store.GetDisplay(ctx, ch, window()); err != nil || !found || got.ID != g.ID {
+		t.Fatalf("display active = %+v, %v, %v", got, found, err)
+	}
+
+	// The same raw id from two sources counts twice: ids are namespaced.
+	if r := count(BitsEvent{Source: SourceCheer, EventID: ev + "dup", ChatterTwitchID: "u1", ChatterLogin: "alice", Bits: 30}); !r.Counted || r.Goal.Current != 30 {
+		t.Fatalf("cheer = %+v", r)
+	}
+	if r := count(BitsEvent{Source: SourceExtension, EventID: ev + "dup", ChatterTwitchID: "u2", Bits: 20}); !r.Counted || r.Goal.Current != 50 {
+		t.Fatalf("extension with the same raw id = %+v", r)
+	}
+	// Replay: no double count.
+	if r := count(BitsEvent{Source: SourceCheer, EventID: ev + "dup", ChatterTwitchID: "u1", Bits: 30}); r.Counted || r.Goal.Current != 50 {
+		t.Fatalf("replay = %+v", r)
+	}
+	// Anonymous pools under AnonymousChatterID and unlocks the goal.
+	r := count(BitsEvent{Source: SourceCheer, EventID: ev + "anon", Bits: 60})
+	if !r.Counted || !r.JustUnlocked || r.Goal.Status != StatusUnlocked {
+		t.Fatalf("anonymous unlock = %+v", r)
+	}
+	top, err := store.TopContributors(ctx, g.ID, 5)
+	if err != nil || len(top) != 3 || top[0].ChatterTwitchID != AnonymousChatterID || top[0].ChatterLogin != "" {
+		t.Fatalf("top = %+v, %v", top, err)
+	}
+
+	// Recently unlocked is shown; outside the window it is not.
+	if got, found, err := store.GetDisplay(ctx, ch, window()); err != nil || !found || got.ID != g.ID || got.Status != StatusUnlocked {
+		t.Fatalf("display recent unlock = %+v, %v, %v", got, found, err)
+	}
+	if _, found, err := store.GetDisplay(ctx, ch, time.Now().Add(time.Minute)); err != nil || found {
+		t.Fatalf("display old unlock: found=%v err=%v", found, err)
+	}
+	// A new active goal wins over the recent unlock; a cancelled one never shows.
+	g2, err := store.CreateGoal(ctx, ch, "Next", 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := store.GetDisplay(ctx, ch, window()); got.ID != g2.ID {
+		t.Fatalf("display prefers active: got %d, want %d", got.ID, g2.ID)
+	}
+	if _, err := store.Cancel(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := store.GetDisplay(ctx, ch, window()); got.ID != g.ID {
+		t.Fatalf("display after cancel: got %d, want the recent unlock %d", got.ID, g.ID)
+	}
+}

@@ -2,7 +2,6 @@ package overlay
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -116,29 +115,13 @@ func NewExtensionEndpoint(svc nivek.NivekService, relay overlayrelay.Service, re
 			receipt.Data.Product.SKU, receipt.Data.Product.Cost.Amount, identity.ChannelID, receipt.Data.TransactionID,
 		)
 
-		unlock := ingestLocks.Lock(incoming.BroadcasterUserID)
-		defer unlock()
-
-		event, isNew, err := relay.Ingest(incoming)
-		if err != nil {
-			if errors.Is(err, overlayrelay.ErrUnknownBroadcaster) {
-				// The broadcaster has no local account/overlay: nothing to deliver
-				// to, but the purchase was valid, so acknowledge it.
-				svc.Logger().Warnf("overlay extension: %s", err.Error())
-				return c.NoContent(http.StatusNoContent)
-			}
-			svc.Logger().Errorf("overlay extension ingest: %s", err.Error())
-			return c.NoContent(http.StatusInternalServerError)
-		}
-
-		if isNew {
-			registry.Push(event.UserId, overlayrelay.ServerFrame{
-				Type:  overlayrelay.MsgEvent,
-				Event: &event,
-			})
-		}
-
-		return c.NoContent(http.StatusNoContent)
+		// Same ingest as the EventSub webhook: append + push under the shared
+		// lock, and count the Bits toward the channel's active goal in the
+		// same transaction (ingestAndPush). An unknown broadcaster has no
+		// local account/overlay: nothing to deliver to, but the purchase was
+		// valid, so it is acknowledged (204); an ingest failure is a 500.
+		status, _ := ingestAndPush(svc.Logger(), "overlay extension", relay, registry, ingestLocks, incoming)
+		return c.NoContent(status)
 	}
 }
 
