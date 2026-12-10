@@ -219,6 +219,21 @@ missing") and acknowledged, which is safe because no channel can have opted in
 yet. To opt a channel in afterwards, set its reward id by SQL (the statement is
 in the file header).
 
+## Feature rollout: group Bits goals
+
+B1 is storage only: one schema-only SQL file,
+`database/prod-apply-bits-goals.sql`, adding the `bits_goal` and
+`bits_goal_contribution` tables and their indexes. No seed rows, and nothing
+reads or writes the tables yet.
+
+1. Apply `database/prod-apply-bits-goals.sql` with steps 1–5 above. It's safe
+   at any time, before or after the deploy. No binary uses the tables yet, so
+   no restart is needed for the feature itself. Still restart core-api
+   (step 3), as you do after every apply. The twitch-bot restart is harmless
+   but not needed.
+
+B2 (wiring Bits ingest to the store) will need this file applied first.
+
 ## Automated post-deploy check
 
 `.github/workflows/deploy-prod.yml` ends with a read-only smoke step. It sends
