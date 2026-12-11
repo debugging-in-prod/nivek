@@ -86,7 +86,7 @@ undone.** Deduplication happens at ingest too, but the overlay is the last line.
 | `power_up` | Twitch EventSub `channel.custom_power_up_redemption.add` | `PowerUpPayload` |
 | `extension` | `POST /api/overlay/extension` (verified Bits receipt) | `ExtensionPayload` |
 | `slots` | `POST /api/bot/slots/spin` (a `!slots` chat spin, via the bot) | `SlotsPayload` |
-| `goal` | A Bits event (`cheer`, `power_up`, `extension`) that counted toward the channel's group Bits goal; also the after-ready state frame | `GoalPayload` |
+| `goal` | A Bits event (`cheer`, `power_up`, `extension`) that counted toward the channel's group Bits goal; a `!goal` create or cancel (`POST /api/bot/goal`, `POST /api/bot/goal/cancel`); also the after-ready state frame | `GoalPayload` |
 | `goal_unlocked` | The one contribution that unlocked a goal (right after its `goal` event) | `GoalPayload` |
 
 The payload structs live in `internal/libraries/overlayrelay/const.go`.
@@ -229,13 +229,54 @@ goal, so the log's unique constraint also guarantees a single unlock event).
 | `title` | string | Goal title (1-100 characters). |
 | `current` | int | Bits counted so far. Never decreases for one goal id; may overshoot `target`. |
 | `target` | int | Bits needed to unlock. |
-| `status` | string | `active`, `unlocked` (terminal) or `cancelled` (terminal; never sent today). |
+| `status` | string | `active`, `unlocked` (terminal) or `cancelled` (terminal; sent once, on `!goal cancel`). |
 | `effect_key` | string | Identifier the overlay maps to an unlock effect; may be empty. |
 
 Every frame carries the full state, so the overlay draws from the latest one and
 never applies deltas. For a given goal id it may ignore a frame whose `current`
 is lower than what it already shows. `goal_unlocked` is the cue to play the
 unlock effect once.
+
+#### Goal frames on `!goal` create and cancel
+
+A successful `!goal <bits> <effect> <title>` (`POST /api/bot/goal`) and a
+successful `!goal cancel` (`POST /api/bot/goal/cancel`) each append one `goal`
+event with the goal's full state: `status` `active` (with `current` 0) after a
+create, `cancelled` after a cancel. The overlay shows a new goal at once and
+hides a cancelled one without waiting for the next Bits event or a reconnect.
+
+- **Same transaction.** The event is appended in the same transaction as the
+  goal insert or update (`overlayrelay.Service.ChangeGoal`, which runs the
+  write on a `bitsgoals.Store` bound to the transaction), so it is durable
+  exactly when the change is. It gets a normal `seq`, is replayed on reconnect
+  like any other event, and is pushed only after commit, under the
+  broadcaster's ingest lock (so live frames stay in seq order with Bits events
+  and `slots`).
+- **`id`** is `goal:<goal id>:active` or `goal:<goal id>:cancelled`. B2's
+  progress ids end in a number (`goal:<goal id>:<current>`), so they never
+  collide, and a goal is created once and cancelled at most once.
+- **No-ops push nothing.** A create while a goal is already active, a cancel
+  with no active goal (including one that unlocked first), invalid input, or a
+  failed write appends and pushes nothing; the HTTP response is unchanged.
+- **Gate.** Only broadcasters with an active overlay device get the event (the
+  same gate and fail-open device lookup as B2's goal frames).
+- **Never fails the command.** The append runs under a `SAVEPOINT` with panic
+  recovery: if it fails, it alone is rolled back, the create or cancel still
+  commits, the failure is logged (`[BitsGoal] goal <id> for channel <id> is now
+  <status>, overlay goal event skipped: ...`, ids and error only), and the bot
+  gets the same response as before. A push never fails or blocks: a wedged
+  overlay is dropped and replays the event on reconnect.
+
+```json
+{"type":"event","event":{"seq":420,"kind":"goal","id":"goal:10:active","ts":"…",
+  "data":{"id":10,"title":"Chaos Mode","current":0,"target":500,"status":"active","effect_key":"chaos"}}}
+{"type":"event","event":{"seq":424,"kind":"goal","id":"goal:10:cancelled","ts":"…",
+  "data":{"id":10,"title":"Chaos Mode","current":250,"target":500,"status":"cancelled","effect_key":"chaos"}}}
+```
+
+After a cancel, the after-`ready` state frame (below) never sends the cancelled
+goal. If another goal unlocked within the last 10 minutes, that unlocked goal is
+sent instead.
 
 #### Goal state after `ready`
 

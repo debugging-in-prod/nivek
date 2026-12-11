@@ -40,8 +40,9 @@ const (
 	KindSlots Kind = "slots"
 	// KindGoal carries a group Bits goal's full state (GoalPayload). Produced
 	// in the same transaction as the Bits event (cheer, power_up, extension)
-	// that counted toward the goal, and also sent once after "ready" without a
-	// seq (GoalStateFrame).
+	// that counted toward the goal, in the same transaction as a !goal create
+	// or cancel (ChangeGoal), and also sent once after "ready" without a seq
+	// (GoalStateFrame).
 	KindGoal Kind = "goal"
 	// KindGoalUnlocked has the same GoalPayload and is produced exactly once
 	// per goal, right after the KindGoal event of the contribution that
@@ -68,6 +69,9 @@ const (
 	// ("goal:<goal id>:<current>"). current strictly increases with every
 	// counted contribution, so the id is unique per progress step and fits
 	// overlay_event.twitch_message_id (VARCHAR(64)) whatever the source id.
+	// A !goal create or cancel uses "goal:<goal id>:<status>" under the same
+	// prefix (GoalChangeMessageID); a status is never a number, so the two
+	// forms never collide.
 	GoalMessageIDPrefix = "goal:"
 	// GoalUnlockedMessageIDPrefix namespaces the unlock event's id
 	// ("goal_unlocked:<goal id>"). One id per goal, so the
