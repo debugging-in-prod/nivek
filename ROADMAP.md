@@ -120,3 +120,12 @@ purchase in the channel adds to it, and the goal unlocks once at the target.
 
 - B4: overlay goal bar (separate overlay PR, consumes `goal` /
   `goal_unlocked`).
+- B5: overlay unlock effect plus an on-screen thank-you to the goal's top
+  contributor. nivek part done: `goal_unlocked` now carries an optional
+  `top_contributor` (`name`, `bits`, `anonymous`), computed in the unlocking
+  contribution's transaction with the `TopContributors` order; a failed lookup
+  is logged and the field omitted, never costing the contribution. Other goal
+  frames are unchanged. See
+  [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#goal-and-goal_unlocked).
+  No SQL, no bot change; core-api deploy only. The overlay side (effect +
+  thank-you) is a separate overlay PR.

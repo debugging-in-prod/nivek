@@ -81,6 +81,20 @@ func NewGoalPayload(g bitsgoals.Goal) GoalPayload {
 	}
 }
 
+// NewGoalUnlockedPayload is the goal_unlocked view of g: its GoalPayload plus
+// top as the top contributor, or no top contributor when found is false.
+func NewGoalUnlockedPayload(g bitsgoals.Goal, top bitsgoals.Contributor, found bool) GoalUnlockedPayload {
+	p := GoalUnlockedPayload{GoalPayload: NewGoalPayload(g)}
+	if found {
+		p.TopContributor = &GoalContributor{
+			Name:      top.DisplayName(),
+			Bits:      top.Bits,
+			Anonymous: top.Anonymous || top.ChatterTwitchID == bitsgoals.AnonymousChatterID,
+		}
+	}
+	return p
+}
+
 // GoalMessageID is the log id of the goal event for g's current progress.
 func GoalMessageID(g bitsgoals.Goal) string {
 	return GoalMessageIDPrefix + strconv.FormatInt(g.ID, 10) + ":" + strconv.FormatInt(g.Current, 10)
@@ -103,16 +117,26 @@ func GoalUnlockedMessageID(g bitsgoals.Goal) string {
 // overlay device" gate; without it the goal is still counted but nothing is
 // written to the relay log.
 //
+// The goal_unlocked event also names the goal's top contributor
+// (GoalUnlockedPayload), read in the same transaction so the unlocking
+// contribution counts toward it.
+//
 // No active goal, a kind without Bits, Bits <= 0 or a replayed contribution
 // all do nothing. Any error rolls the contribution and its events back
 // together (IngestWith's savepoint); the Bits event itself is unaffected.
-func GoalEffect(channelTwitchID string, emit bool) Effect {
+// The one exception is the top-contributor lookup: it is display-only, so a
+// failure must never cost a counted contribution or the unlock event. It is
+// passed to warn (when non-nil) for the caller to log, and goal_unlocked is
+// sent without top_contributor. bitsgoals.Tx.TopContributor runs in its own
+// savepoint, so the transaction is still usable after it fails.
+func GoalEffect(channelTwitchID string, emit bool, warn func(error)) Effect {
 	return func(tx EffectTx, event Event) error {
 		ev, ok, err := BitsEventOf(event)
 		if err != nil || !ok {
 			return err
 		}
-		res, err := bitsgoals.CountBits(newGoalTx(tx.Context(), tx.Session()), channelTwitchID, ev)
+		gtx := newGoalTx(tx.Context(), tx.Session())
+		res, err := bitsgoals.CountBits(gtx, channelTwitchID, ev)
 		if err != nil {
 			return err
 		}
@@ -127,7 +151,19 @@ func GoalEffect(channelTwitchID string, emit bool) Effect {
 			return fmt.Errorf("append goal event: %w", err)
 		}
 		if res.JustUnlocked {
-			if _, _, err := tx.Append(GoalUnlockedMessageID(res.Goal), KindGoalUnlocked, payload); err != nil {
+			top, found, err := gtx.TopContributor(res.Goal.ID)
+			if err != nil {
+				// Display-only: log (via warn) and omit, never roll back.
+				found = false
+				if warn != nil {
+					warn(fmt.Errorf("goal %d top contributor for goal_unlocked: %w", res.Goal.ID, err))
+				}
+			}
+			unlockedPayload, err := json.Marshal(NewGoalUnlockedPayload(res.Goal, top, found))
+			if err != nil {
+				return fmt.Errorf("encode goal_unlocked payload: %w", err)
+			}
+			if _, _, err := tx.Append(GoalUnlockedMessageID(res.Goal), KindGoalUnlocked, unlockedPayload); err != nil {
 				return fmt.Errorf("append goal_unlocked event: %w", err)
 			}
 		}

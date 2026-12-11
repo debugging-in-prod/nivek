@@ -87,7 +87,7 @@ undone.** Deduplication happens at ingest too, but the overlay is the last line.
 | `extension` | `POST /api/overlay/extension` (verified Bits receipt) | `ExtensionPayload` |
 | `slots` | `POST /api/bot/slots/spin` (a `!slots` chat spin, via the bot) | `SlotsPayload` |
 | `goal` | A Bits event (`cheer`, `power_up`, `extension`) that counted toward the channel's group Bits goal; a `!goal` create or cancel (`POST /api/bot/goal`, `POST /api/bot/goal/cancel`); also the after-ready state frame | `GoalPayload` |
-| `goal_unlocked` | The one contribution that unlocked a goal (right after its `goal` event) | `GoalPayload` |
+| `goal_unlocked` | The one contribution that unlocked a goal (right after its `goal` event) | `GoalUnlockedPayload` (`GoalPayload` + optional `top_contributor`) |
 
 The payload structs live in `internal/libraries/overlayrelay/const.go`.
 
@@ -220,7 +220,8 @@ goal, so the log's unique constraint also guarantees a single unlock event).
 {"type":"event","event":{"seq":415,"kind":"goal","id":"goal:9:1200","ts":"…",
   "data":{"id":9,"title":"Confetti rain","current":1200,"target":1000,"status":"unlocked","effect_key":"confetti"}}}
 {"type":"event","event":{"seq":416,"kind":"goal_unlocked","id":"goal_unlocked:9","ts":"…",
-  "data":{"id":9,"title":"Confetti rain","current":1200,"target":1000,"status":"unlocked","effect_key":"confetti"}}}
+  "data":{"id":9,"title":"Confetti rain","current":1200,"target":1000,"status":"unlocked","effect_key":"confetti",
+          "top_contributor":{"name":"alice","bits":700,"anonymous":false}}}}
 ```
 
 | Field | Type | Meaning |
@@ -236,6 +237,26 @@ Every frame carries the full state, so the overlay draws from the latest one and
 never applies deltas. For a given goal id it may ignore a frame whose `current`
 is lower than what it already shows. `goal_unlocked` is the cue to play the
 unlock effect once.
+
+**`top_contributor` (`goal_unlocked` only, roadmap B5).** `goal_unlocked` carries
+the same fields as `goal` plus an optional `top_contributor` object, for the
+overlay's on-screen thank-you. No other frame has it: `goal` frames, the
+`!goal` create/cancel frames and the after-ready state frame are unchanged.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `top_contributor.name` | string | `Anonymous` for the pooled anonymous Bits; otherwise the chatter's most recent login. May be `""` (an extension purchaser with no login); the overlay picks its own placeholder then. |
+| `top_contributor.bits` | int | That contributor's total Bits toward the goal. |
+| `top_contributor.anonymous` | bool | `true` for the anonymous pool. |
+
+It is the first row of `bitsgoals.Store.TopContributors` (most Bits, then
+earliest first contribution, then chatter id), read in the unlocking
+contribution's transaction, so the contribution that unlocked the goal counts.
+It is omitted when there are no contributions, and also when the lookup fails:
+the lookup is display-only, runs in its own savepoint, and a failure is logged
+(`[BitsGoals] ... goal_unlocked sent without top contributor`) without rolling
+back the contribution or the unlock event. Overlays that predate the field
+ignore unknown JSON fields, so this is backwards compatible.
 
 #### Goal frames on `!goal` create and cancel
 
