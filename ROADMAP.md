@@ -80,12 +80,36 @@ purchase in the channel adds to it, and the goal unlocks once at the target.
   sends the current goal (active, or unlocked within 10 minutes) as an
   unsequenced `goal` frame. Contract and old-overlay behaviour:
   [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#goal-and-goal_unlocked).
-- Nothing is posted to Twitch chat; there is still no way to create a goal
-  except SQL. No new SQL: B1's `prod-apply-bits-goals.sql` must already be
+- Nothing is posted to Twitch chat; before B3 a goal could only be created by
+  SQL. No new SQL: B1's `prod-apply-bits-goals.sql` must already be
   applied; B2 only needs the core-api restart a deploy does.
+
+**B3 (`!goal` chat command, mods/broadcaster only):**
+
+- `!goal` shows the active goal in one line
+  (`Goal: Chaos Mode 250/500 Bits (50%). Top: alice 120, Anonymous 90, bob 80`,
+  top 3), or `Goal unlocked: <title> (<current>/<target>)` for a goal that
+  unlocked in the last 10 minutes, or how to set one.
+- `!goal <bits> <effect> <title>` (e.g. `!goal 500 chaos Chaos Mode`) starts a
+  goal: bits 1..1,000,000,000, effect one `[a-z0-9_-]` token (lowercased, at
+  most 64), title at most 100 characters (control characters stripped). One
+  active goal per channel; a second create gets
+  `A goal is already active (250/500). !goal cancel first.`
+- `!goal cancel` cancels the active goal. Unlocked goals are never touched; a
+  goal still ends when it unlocks (no re-arm).
+- Non-mods get no reply at all. Every reply goes through the cooldown gate
+  (5s row cooldown; mods are held to the 2s floor) and the reply sanitiser.
+  Nothing is posted unprompted (the overlay shows the unlock). A core-api
+  failure is logged and silent.
+- core-api endpoints (bot HMAC): `GET /bot/goal`, `POST /bot/goal`,
+  `POST /bot/goal/cancel`, backed by `bitsgoals.Store`. Counting and overlay
+  relay frames are unchanged.
+- Anonymous contributions are labelled: `bitsgoals.Contributor` has an
+  `anonymous` flag and `DisplayName()` (`Anonymous`), never a login.
+- Rollout: [docs/deploy-runbook.md](docs/deploy-runbook.md#b3-goal-chat-command)
+  (code first, then `database/prod-apply-goal-command.sql`).
 
 **Next:**
 
-- B3: chat command to create / show / cancel a goal (through the bot's
-  cooldown gate and reply sanitiser).
-- Overlay goal bar (separate overlay PR, consumes `goal` / `goal_unlocked`).
+- B4: overlay goal bar (separate overlay PR, consumes `goal` /
+  `goal_unlocked`).

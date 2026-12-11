@@ -113,6 +113,11 @@ const (
 	PostBotSlotsRefill     = "/bot/slots/refill"
 	// GetBotCurrencyTop is the !top leaderboard: read-only, so GET.
 	GetBotCurrencyTop = "/bot/balance/top"
+	// Group Bits goal (!goal, mods only): status is read-only, create and
+	// cancel write.
+	GetBotGoal        = "/bot/goal"
+	PostBotGoalCreate = "/bot/goal"
+	PostBotGoalCancel = "/bot/goal/cancel"
 
 	PostBotJoinChannel = "/internal/join"
 	PostBotPartChannel = "/internal/part"

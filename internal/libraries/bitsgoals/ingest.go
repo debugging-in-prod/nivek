@@ -10,7 +10,8 @@ import (
 // the goal is a group goal, so they count; they are pooled under this one id.
 // It is not numeric, so it can never collide with a Twitch user id. Anything
 // that lists contributors (TopContributors) sees it as one row with an empty
-// login and should label or hide it.
+// login and Contributor.Anonymous set; Contributor.DisplayName labels it
+// AnonymousDisplayName.
 const AnonymousChatterID = "anonymous"
 
 // BitsEvent is one Bits event from any source, as the goal counts it.

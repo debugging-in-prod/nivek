@@ -139,6 +139,15 @@ INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, 
     ('!top', 'builtin', 'top', 'everyone', 30, 'Shows the top 5 balances of this channel''s bonus currency (coins by default). Balances are per channel.')
 ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
 
+-- !goal: mods/broadcaster create, show and cancel the channel's group Bits
+-- goal from chat. Same fresh-database-only reasoning as above; production
+-- gets the row from database/prod-apply-goal-command.sql, applied only after
+-- the new binary is deployed and the bot restarted. min_role 'mod' is shown
+-- on the commands page; the bot enforces it in the handler. 5s cooldown.
+INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, description) VALUES
+    ('!goal', 'builtin', 'goal', 'mod', 5, 'Group Bits goal (broadcaster/mods only). "!goal" shows progress and top contributors, "!goal <bits> <effect> <title>" starts one (e.g. "!goal 500 chaos Chaos Mode"), "!goal cancel" cancels it. Every cheer, power-up and Bits extension purchase counts; the goal unlocks once at its target.')
+ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS nivek.channel_command_settings (
     channel_twitch_id VARCHAR(64) NOT NULL,
     command_id        INTEGER NOT NULL REFERENCES nivek.command(id) ON DELETE CASCADE,

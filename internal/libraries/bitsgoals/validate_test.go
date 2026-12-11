@@ -130,3 +130,71 @@ func TestStoreRejectsInvalidInputWithoutDB(t *testing.T) {
 		t.Fatalf("limit 0 = %v, %v; want empty non-nil", got, err)
 	}
 }
+
+func TestNormalizeCreateRequest(t *testing.T) {
+	valid := CreateRequest{ChannelTwitchID: "123", Target: 500, EffectKey: "chaos", Title: "Chaos Mode"}
+	tests := []struct {
+		name   string
+		mutate func(r *CreateRequest)
+		want   *CreateRequest // nil = ErrInvalid expected
+	}{
+		{"valid", func(*CreateRequest) {}, &valid},
+		{"effect lowercased and trimmed", func(r *CreateRequest) { r.EffectKey = "  Chaos_Mode-2 " },
+			&CreateRequest{ChannelTwitchID: "123", Target: 500, EffectKey: "chaos_mode-2", Title: "Chaos Mode"}},
+		{"title control chars stripped, spaces collapsed", func(r *CreateRequest) { r.Title = "\t Chaos\x00\nMode \u0007 " },
+			&CreateRequest{ChannelTwitchID: "123", Target: 500, EffectKey: "chaos", Title: "Chaos Mode"}},
+		{"max title runes", func(r *CreateRequest) { r.Title = strings.Repeat("é", MaxTitleLen) },
+			&CreateRequest{ChannelTwitchID: "123", Target: 500, EffectKey: "chaos", Title: strings.Repeat("é", MaxTitleLen)}},
+		{"max target and key", func(r *CreateRequest) { r.Target, r.EffectKey = MaxTarget, strings.Repeat("k", MaxEffectKeyLen) },
+			&CreateRequest{ChannelTwitchID: "123", Target: MaxTarget, EffectKey: strings.Repeat("k", MaxEffectKeyLen), Title: "Chaos Mode"}},
+		{"empty channel", func(r *CreateRequest) { r.ChannelTwitchID = "" }, nil},
+		{"long channel", func(r *CreateRequest) { r.ChannelTwitchID = strings.Repeat("1", MaxIDLen+1) }, nil},
+		{"zero target", func(r *CreateRequest) { r.Target = 0 }, nil},
+		{"negative target", func(r *CreateRequest) { r.Target = -1 }, nil},
+		{"target over cap", func(r *CreateRequest) { r.Target = MaxTarget + 1 }, nil},
+		{"empty effect", func(r *CreateRequest) { r.EffectKey = "  " }, nil},
+		{"effect with space", func(r *CreateRequest) { r.EffectKey = "chaos mode" }, nil},
+		{"effect with punctuation", func(r *CreateRequest) { r.EffectKey = "chaos!" }, nil},
+		{"effect non-ascii", func(r *CreateRequest) { r.EffectKey = "chäos" }, nil},
+		{"effect too long", func(r *CreateRequest) { r.EffectKey = strings.Repeat("k", MaxEffectKeyLen+1) }, nil},
+		{"empty title", func(r *CreateRequest) { r.Title = "" }, nil},
+		{"control-only title", func(r *CreateRequest) { r.Title = "\n\t\x00" }, nil},
+		{"long title", func(r *CreateRequest) { r.Title = strings.Repeat("a", MaxTitleLen+1) }, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := valid
+			tc.mutate(&r)
+			got, err := NormalizeCreateRequest(r)
+			if tc.want == nil {
+				if !errors.Is(err, ErrInvalid) {
+					t.Fatalf("err = %v, want ErrInvalid", err)
+				}
+				return
+			}
+			if err != nil || got != *tc.want {
+				t.Fatalf("got %+v, %v; want %+v", got, err, *tc.want)
+			}
+		})
+	}
+}
+
+func TestContributorLabel(t *testing.T) {
+	anon := newContributor(AnonymousChatterID, "ignored", 60)
+	if !anon.Anonymous || anon.ChatterLogin != "" || anon.Bits != 60 || anon.DisplayName() != AnonymousDisplayName {
+		t.Fatalf("anonymous = %+v (%q)", anon, anon.DisplayName())
+	}
+	named := newContributor("42", "alice", 120)
+	if named.Anonymous || named.DisplayName() != "alice" {
+		t.Fatalf("named = %+v (%q)", named, named.DisplayName())
+	}
+	// No login from Twitch: no name is invented.
+	if got := newContributor("43", "", 5).DisplayName(); got != "" {
+		t.Fatalf("blank login display = %q, want empty", got)
+	}
+	// A consumer holding only the id (e.g. a payload without the flag) still
+	// labels the anonymous row.
+	if got := (Contributor{ChatterTwitchID: AnonymousChatterID}).DisplayName(); got != AnonymousDisplayName {
+		t.Fatalf("id-only anonymous display = %q", got)
+	}
+}

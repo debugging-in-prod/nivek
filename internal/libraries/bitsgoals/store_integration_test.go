@@ -328,14 +328,79 @@ func TestIntegrationBitsGoalTopContributors(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Contributor{
-		{"u1", "alice", 500}, {"u3", "carol", 300}, {"u2", "bob", 300},
-		{"u4", "dave", 50}, {"u5", "u5", 20}, {"u6", "u6", 20},
+		{ChatterTwitchID: "u1", ChatterLogin: "alice", Bits: 500},
+		{ChatterTwitchID: "u3", ChatterLogin: "carol", Bits: 300},
+		{ChatterTwitchID: "u2", ChatterLogin: "bob", Bits: 300},
+		{ChatterTwitchID: "u4", ChatterLogin: "dave", Bits: 50},
+		{ChatterTwitchID: "u5", ChatterLogin: "u5", Bits: 20},
+		{ChatterTwitchID: "u6", ChatterLogin: "u6", Bits: 20},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("top = %v, want %v", got, want)
 	}
 	if got, err := store.TopContributors(ctx, g.ID, 2); err != nil || fmt.Sprint(got) != fmt.Sprint(want[:2]) {
 		t.Fatalf("top 2 = %v, %v", got, err)
+	}
+}
+
+// TestIntegrationBitsGoalAnonymousContributors: a goal funded by several
+// anonymous cheers and named chatters. The anonymous Bits pool into one row
+// labelled Anonymous (no login, never a fake one), named rows are not
+// flagged, and the totals match the goal's current.
+func TestIntegrationBitsGoalAnonymousContributors(t *testing.T) {
+	sess := integrationSession(t)
+	ch := uniqueChannels(t, sess, 1)[0]
+	ev := "it_bitsgoal_anon_" + testTag() + "_"
+	ctx := context.Background()
+	store := NewStore(sess)
+	g, err := store.CreateGoal(ctx, ch, "Chaos Mode", 1000, "chaos")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, e := range []BitsEvent{
+		{Source: SourceCheer, ChatterTwitchID: "u1", ChatterLogin: "alice", Bits: 120},
+		{Source: SourceCheer, Bits: 50}, // anonymous
+		{Source: SourcePowerUp, ChatterTwitchID: "u2", ChatterLogin: "bob", Bits: 80},
+		{Source: SourceCheer, ChatterLogin: "spoofed", Bits: 40}, // anonymous: a login without an id is dropped
+		{Source: SourceExtension, ChatterTwitchID: "u1", ChatterLogin: "alice", Bits: 30},
+	} {
+		e.EventID = fmt.Sprintf("%s%d", ev, i)
+		if err := store.InTx(ctx, func(tx Tx) error {
+			_, err := CountBits(tx, ch, e)
+			return err
+		}); err != nil {
+			t.Fatalf("count %+v: %v", e, err)
+		}
+	}
+
+	active, found, err := store.GetActive(ctx, ch)
+	if err != nil || !found || active.ID != g.ID || active.Current != 320 {
+		t.Fatalf("active = %+v, %v, %v; want current 320", active, found, err)
+	}
+	top, err := store.TopContributors(ctx, g.ID, ChatTopContributors)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Contributor{
+		{ChatterTwitchID: "u1", ChatterLogin: "alice", Bits: 150},
+		{ChatterTwitchID: AnonymousChatterID, ChatterLogin: "", Bits: 90, Anonymous: true},
+		{ChatterTwitchID: "u2", ChatterLogin: "bob", Bits: 80},
+	}
+	if fmt.Sprint(top) != fmt.Sprint(want) {
+		t.Fatalf("top = %+v, want %+v", top, want)
+	}
+	var sum int64
+	names := make([]string, 0, len(top))
+	for _, c := range top {
+		sum += c.Bits
+		names = append(names, c.DisplayName())
+	}
+	if sum != active.Current {
+		t.Fatalf("contributor sum %d != goal current %d", sum, active.Current)
+	}
+	if fmt.Sprint(names) != "[alice Anonymous bob]" {
+		t.Fatalf("display names = %v", names)
 	}
 }
 
@@ -396,7 +461,8 @@ func TestIntegrationBitsGoalCountBitsAndDisplay(t *testing.T) {
 		t.Fatalf("anonymous unlock = %+v", r)
 	}
 	top, err := store.TopContributors(ctx, g.ID, 5)
-	if err != nil || len(top) != 3 || top[0].ChatterTwitchID != AnonymousChatterID || top[0].ChatterLogin != "" {
+	if err != nil || len(top) != 3 || top[0].ChatterTwitchID != AnonymousChatterID || top[0].ChatterLogin != "" ||
+		!top[0].Anonymous || top[0].DisplayName() != AnonymousDisplayName {
 		t.Fatalf("top = %+v, %v", top, err)
 	}
 

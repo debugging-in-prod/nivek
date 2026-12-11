@@ -202,7 +202,9 @@ func (s *dbStore) Cancel(ctx context.Context, channelTwitchID string) (Goal, err
 // TopContributors sums Bits per chatter for the goal, ordered by total DESC,
 // then by earliest first contribution, then chatter_twitch_id ASC, so the
 // order is fully deterministic. Tied chatters get consecutive places. The
-// login shown is the chatter's most recent one. Read-only; the
+// login shown is the chatter's most recent one; the pooled anonymous row
+// (AnonymousChatterID) comes back with Anonymous set and no login, so callers
+// label it with Contributor.DisplayName. Read-only; the
 // bits_goal_contribution_goal_idx index serves the filter.
 func (s *dbStore) TopContributors(ctx context.Context, goalID int64, limit int) ([]Contributor, error) {
 	if limit <= 0 {
@@ -224,11 +226,14 @@ func (s *dbStore) TopContributors(ctx context.Context, goalID int64, limit int) 
 	defer rows.Close()
 	out := make([]Contributor, 0, limit)
 	for rows.Next() {
-		var c Contributor
-		if err := rows.Scan(&c.ChatterTwitchID, &c.ChatterLogin, &c.Bits); err != nil {
+		var (
+			chatterID, login string
+			bits             int64
+		)
+		if err := rows.Scan(&chatterID, &login, &bits); err != nil {
 			return nil, fmt.Errorf("top bits goal contributors %d: %w", goalID, err)
 		}
-		out = append(out, c)
+		out = append(out, newContributor(chatterID, login, bits))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("top bits goal contributors %d: %w", goalID, err)
