@@ -26,6 +26,8 @@ func (f *fakeTx) AddContribution(c Contribution) (AddResult, error) {
 	return f.addResult, f.addErr
 }
 
+func (f *fakeTx) TopContributor(int64) (Contributor, bool, error) { return Contributor{}, false, nil }
+
 func TestCountBits(t *testing.T) {
 	active := Goal{ID: 7, Status: StatusActive, Target: 1000}
 	cheer := BitsEvent{Source: SourceCheer, EventID: "msg-1", ChatterTwitchID: "42", ChatterLogin: "alice", Bits: 100}

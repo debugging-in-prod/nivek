@@ -54,6 +54,10 @@ type Tx interface {
 	GetActive(channelTwitchID string) (goal Goal, found bool, err error)
 	// AddContribution counts c toward goal c.GoalID; see dbTx.AddContribution.
 	AddContribution(c Contribution) (AddResult, error)
+	// TopContributor is the first row of Store.TopContributors, read inside
+	// the transaction (so it sees contributions added in it); found is false
+	// when the goal has no contributions. See dbTx.TopContributor.
+	TopContributor(goalID int64) (top Contributor, found bool, err error)
 }
 
 type dbStore struct {
@@ -207,6 +211,42 @@ func (s *dbStore) Cancel(ctx context.Context, channelTwitchID string) (Goal, err
 // label it with Contributor.DisplayName. Read-only; the
 // bits_goal_contribution_goal_idx index serves the filter.
 func (s *dbStore) TopContributors(ctx context.Context, goalID int64, limit int) ([]Contributor, error) {
+	return topContributors(ctx, s.sess, goalID, limit)
+}
+
+// topContributorSavepoint names the savepoint dbTx.TopContributor runs in.
+const topContributorSavepoint = "bits_goal_top_contributor"
+
+// TopContributor runs the TopContributors query with limit 1 inside the
+// caller's transaction, so it counts contributions added earlier in that
+// transaction. The query runs in its own savepoint: in Postgres a failed
+// statement aborts the whole transaction, so without it the caller could not
+// treat a failed lookup as non-fatal. On a query error the savepoint is rolled
+// back and the caller's transaction stays usable; if even that rollback fails
+// (the connection is gone), both errors are returned. Read-only.
+func (t *dbTx) TopContributor(goalID int64) (Contributor, bool, error) {
+	if _, err := t.sess.SQL().ExecContext(t.ctx, "SAVEPOINT "+topContributorSavepoint); err != nil {
+		return Contributor{}, false, fmt.Errorf("top bits goal contributor %d: savepoint: %w", goalID, err)
+	}
+	top, err := topContributors(t.ctx, t.sess, goalID, 1)
+	if err != nil {
+		if _, rbErr := t.sess.SQL().ExecContext(t.ctx, "ROLLBACK TO SAVEPOINT "+topContributorSavepoint); rbErr != nil {
+			return Contributor{}, false, errors.Join(err, fmt.Errorf("rollback top contributor savepoint: %w", rbErr))
+		}
+		return Contributor{}, false, err
+	}
+	if _, err := t.sess.SQL().ExecContext(t.ctx, "RELEASE SAVEPOINT "+topContributorSavepoint); err != nil {
+		return Contributor{}, false, fmt.Errorf("top bits goal contributor %d: release savepoint: %w", goalID, err)
+	}
+	if len(top) == 0 {
+		return Contributor{}, false, nil
+	}
+	return top[0], true, nil
+}
+
+// topContributors is the TopContributors query on sess, a plain session or
+// one inside a transaction.
+func topContributors(ctx context.Context, sess db.Session, goalID int64, limit int) ([]Contributor, error) {
 	if limit <= 0 {
 		return []Contributor{}, nil
 	}
@@ -219,7 +259,7 @@ func (s *dbStore) TopContributors(ctx context.Context, goalID int64, limit int) 
 		 GROUP BY chatter_twitch_id
 		 ORDER BY SUM(bits) DESC, MIN(created_at) ASC, chatter_twitch_id ASC
 		 LIMIT $2`
-	rows, err := s.sess.SQL().QueryContext(ctx, q, goalID, limit)
+	rows, err := sess.SQL().QueryContext(ctx, q, goalID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("top bits goal contributors %d: %w", goalID, err)
 	}

@@ -11,8 +11,10 @@ package overlayrelay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,7 +108,7 @@ func (f *goalFixture) incoming(kind Kind, id string, bits int) Incoming {
 
 func (f *goalFixture) ingest(in Incoming, emit bool) IngestResult {
 	f.t.Helper()
-	res, err := f.svc.IngestWith(in, GoalEffect(f.twitchID, emit))
+	res, err := f.svc.IngestWith(in, GoalEffect(f.twitchID, emit, nil))
 	if err != nil {
 		f.t.Fatalf("ingest %s: %v", in.TwitchMessageID, err)
 	}
@@ -247,6 +249,96 @@ func TestIntegrationGoalUnlockEmittedOnce(t *testing.T) {
 	}
 }
 
+func unlockedPayloadOf(t *testing.T, e Event) GoalUnlockedPayload {
+	t.Helper()
+	var p GoalUnlockedPayload
+	if err := json.Unmarshal(e.Payload, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestIntegrationGoalUnlockedTopContributor: goal_unlocked names the top
+// contributor, counting the unlocking contribution itself (read in the same
+// transaction), and resolves ties exactly as Store.TopContributors does.
+func TestIntegrationGoalUnlockedTopContributor(t *testing.T) {
+	t.Run("unlocking contribution counts", func(t *testing.T) {
+		f := newGoalFixture(t)
+		g := f.createGoal(300)
+		f.ingest(f.incoming(KindCheer, "top-a", 100), true)          // alice 100
+		res := f.ingest(f.incoming(KindPowerUp, "top-b", 250), true) // bob 250 unlocks
+		if len(res.FollowUps) != 2 || res.FollowUps[1].Kind != KindGoalUnlocked {
+			t.Fatalf("follow-ups = %+v", res.FollowUps)
+		}
+		p := unlockedPayloadOf(t, res.FollowUps[1])
+		if p.GoalPayload != (GoalPayload{ID: g.ID, Title: "Confetti", Current: 350, Target: 300, Status: "unlocked", EffectKey: "confetti"}) {
+			t.Fatalf("goal fields = %+v", p.GoalPayload)
+		}
+		if p.TopContributor == nil || *p.TopContributor != (GoalContributor{Name: "bob", Bits: 250}) {
+			t.Fatalf("top_contributor = %+v, want bob 250 (the unlocking power-up)", p.TopContributor)
+		}
+		// The goal frame of the same contribution has no top_contributor.
+		if strings.Contains(string(res.FollowUps[0].Payload), "top_contributor") {
+			t.Fatalf("goal payload = %s", res.FollowUps[0].Payload)
+		}
+	})
+
+	t.Run("tie resolves like TopContributors", func(t *testing.T) {
+		f := newGoalFixture(t)
+		g := f.createGoal(200)
+		f.ingest(f.incoming(KindCheer, "tie-a", 100), true)          // alice 100, first
+		res := f.ingest(f.incoming(KindPowerUp, "tie-b", 100), true) // bob 100 unlocks, later
+		p := unlockedPayloadOf(t, res.FollowUps[1])
+		top, err := f.goals.TopContributors(context.Background(), g.ID, 1)
+		if err != nil || len(top) != 1 {
+			t.Fatalf("TopContributors = %+v, %v", top, err)
+		}
+		want := GoalContributor{Name: top[0].DisplayName(), Bits: top[0].Bits, Anonymous: top[0].Anonymous}
+		if p.TopContributor == nil || *p.TopContributor != want || want.Name != "alice" {
+			t.Fatalf("top_contributor = %+v, TopContributors[0] = %+v, want alice (earliest of the tie)", p.TopContributor, top[0])
+		}
+	})
+
+	t.Run("extension purchaser with no login keeps an empty name", func(t *testing.T) {
+		f := newGoalFixture(t)
+		f.createGoal(25)
+		res := f.ingest(f.incoming(KindExtension, "ext", 25), true)
+		p := unlockedPayloadOf(t, res.FollowUps[1])
+		if p.TopContributor == nil || *p.TopContributor != (GoalContributor{Name: "", Bits: 25}) {
+			t.Fatalf("top_contributor = %+v", p.TopContributor)
+		}
+	})
+
+	t.Run("failed lookup keeps the contribution and the unlock", func(t *testing.T) {
+		f := newGoalFixture(t)
+		g := f.createGoal(100)
+		old := newGoalTx
+		newGoalTx = func(ctx context.Context, sess db.Session) bitsgoals.Tx {
+			return failingTopTx{Tx: bitsgoals.NewTx(ctx, sess)}
+		}
+		var warned []error
+		res, err := f.svc.IngestWith(f.incoming(KindCheer, "topfail", 100),
+			GoalEffect(f.twitchID, true, func(err error) { warned = append(warned, err) }))
+		newGoalTx = old
+		if err != nil || res.EffectErr != nil || len(res.FollowUps) != 2 || len(warned) != 1 {
+			t.Fatalf("res = %+v, err = %v, warned = %v", res, err, warned)
+		}
+		if p := unlockedPayloadOf(t, res.FollowUps[1]); p.TopContributor != nil || p.Status != "unlocked" {
+			t.Fatalf("payload = %+v", p)
+		}
+		if cur := f.goal(g.ID).Current; cur != 100 || len(f.contributions(g.ID)) != 1 {
+			t.Fatalf("contribution lost: current = %d", cur)
+		}
+	})
+}
+
+// failingTopTx fails the top-contributor lookup only.
+type failingTopTx struct{ bitsgoals.Tx }
+
+func (failingTopTx) TopContributor(int64) (bitsgoals.Contributor, bool, error) {
+	return bitsgoals.Contributor{}, false, errors.New("lookup failed")
+}
+
 // TestIntegrationGoalNoActiveGoalOrNoDevice: with no active goal the event is
 // stored and nothing else happens; with emit=false the goal counts but no goal
 // event is written.
@@ -303,7 +395,7 @@ func TestIntegrationGoalFailureKeepsBitsEvent(t *testing.T) {
 			return failingGoalTx{Tx: bitsgoals.NewTx(ctx, sess), ctx: ctx, sess: sess, panic: panics}
 		}
 		in := f.incoming(KindCheer, fmt.Sprintf("fail-%v", panics), 100)
-		res, err := f.svc.IngestWith(in, GoalEffect(f.twitchID, true))
+		res, err := f.svc.IngestWith(in, GoalEffect(f.twitchID, true, nil))
 		newGoalTx = old
 
 		if err != nil {

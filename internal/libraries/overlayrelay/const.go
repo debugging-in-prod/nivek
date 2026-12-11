@@ -44,14 +44,36 @@ const (
 	// or cancel (ChangeGoal), and also sent once after "ready" without a seq
 	// (GoalStateFrame).
 	KindGoal Kind = "goal"
-	// KindGoalUnlocked has the same GoalPayload and is produced exactly once
-	// per goal, right after the KindGoal event of the contribution that
-	// unlocked it.
+	// KindGoalUnlocked carries a GoalUnlockedPayload (the GoalPayload fields
+	// plus the optional top contributor) and is produced exactly once per goal,
+	// right after the KindGoal event of the contribution that unlocked it.
 	KindGoalUnlocked Kind = "goal_unlocked"
 )
 
-// GoalPayload is a group Bits goal's full state, for KindGoal and
-// KindGoalUnlocked. Every frame carries everything the overlay needs to draw
+// GoalUnlockedPayload is the KindGoalUnlocked payload: the goal's full state
+// (the GoalPayload fields, flattened) plus the goal's top contributor for the
+// overlay's thank-you. TopContributor is omitted when the goal has no
+// contributions or the lookup failed (see GoalEffect). Overlays that predate
+// it ignore the unknown field. Only goal_unlocked carries it; KindGoal frames
+// stay a plain GoalPayload.
+type GoalUnlockedPayload struct {
+	GoalPayload
+	TopContributor *GoalContributor `json:"top_contributor,omitempty"`
+}
+
+// GoalContributor is a contributor as the overlay shows it. Name is
+// bitsgoals.Contributor.DisplayName: "Anonymous" for the pooled anonymous
+// Bits (with Anonymous true), otherwise the chatter's login, which may be ""
+// (an extension purchase names no login); the overlay picks its own
+// placeholder then. Bits is the contributor's total toward the goal.
+type GoalContributor struct {
+	Name      string `json:"name"`
+	Bits      int64  `json:"bits"`
+	Anonymous bool   `json:"anonymous"`
+}
+
+// GoalPayload is a group Bits goal's full state, for KindGoal (and embedded
+// in GoalUnlockedPayload for KindGoalUnlocked). Every frame carries everything the overlay needs to draw
 // the bar, so a client never has to apply deltas. For one goal id, current
 // never decreases. This is a contract with the overlay client: keep the field
 // names stable.

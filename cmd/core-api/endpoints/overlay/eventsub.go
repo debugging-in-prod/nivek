@@ -228,7 +228,13 @@ func goalEffectFor(logger logrus.FieldLogger, logTag string, relay eventSubInges
 			logTag, incoming.BroadcasterUserID, err)
 		emit = true
 	}
-	return overlayrelay.GoalEffect(incoming.BroadcasterUserID, emit)
+	// A failed top-contributor lookup only drops the goal_unlocked thank-you
+	// name; the contribution and the unlock event still commit.
+	warn := func(err error) {
+		logger.Warnf("[BitsGoals] %s: %s event %s for channel %s: goal_unlocked sent without top contributor: %v",
+			logTag, incoming.Kind, incoming.TwitchMessageID, incoming.BroadcasterUserID, err)
+	}
+	return overlayrelay.GoalEffect(incoming.BroadcasterUserID, emit, warn)
 }
 
 // ingest runs Ingest, or IngestWith when there is an effect.

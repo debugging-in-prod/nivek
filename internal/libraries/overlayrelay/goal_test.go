@@ -107,12 +107,21 @@ type fakeGoalTx struct {
 	res    bitsgoals.AddResult
 	err    error
 	adds   []bitsgoals.Contribution
+	// top, topFound and topErr are TopContributor's canned answer.
+	top      bitsgoals.Contributor
+	topFound bool
+	topErr   error
+	topCalls int
 }
 
 func (f *fakeGoalTx) GetActive(string) (bitsgoals.Goal, bool, error) { return f.active, f.found, nil }
 func (f *fakeGoalTx) AddContribution(c bitsgoals.Contribution) (bitsgoals.AddResult, error) {
 	f.adds = append(f.adds, c)
 	return f.res, f.err
+}
+func (f *fakeGoalTx) TopContributor(int64) (bitsgoals.Contributor, bool, error) {
+	f.topCalls++
+	return f.top, f.topFound, f.topErr
 }
 
 func withGoalTx(t *testing.T, tx bitsgoals.Tx) {
@@ -134,7 +143,7 @@ func TestGoalEffect(t *testing.T) {
 	t.Run("counted emits one goal event with full state", func(t *testing.T) {
 		withGoalTx(t, &fakeGoalTx{active: active, found: true, res: bitsgoals.AddResult{Goal: progressed, Counted: true}})
 		etx := &fakeEffectTx{}
-		if err := GoalEffect("ch", true)(etx, cheer); err != nil {
+		if err := GoalEffect("ch", true, nil)(etx, cheer); err != nil {
 			t.Fatal(err)
 		}
 		if len(etx.appended) != 1 || etx.appended[0].Kind != KindGoal || etx.appended[0].TwitchMessageId != "goal:9:100" {
@@ -149,15 +158,68 @@ func TestGoalEffect(t *testing.T) {
 		}
 	})
 
-	t.Run("unlock emits goal then goal_unlocked", func(t *testing.T) {
-		withGoalTx(t, &fakeGoalTx{active: active, found: true, res: bitsgoals.AddResult{Goal: unlocked, Counted: true, JustUnlocked: true}})
+	t.Run("unlock emits goal then goal_unlocked with the top contributor", func(t *testing.T) {
+		withGoalTx(t, &fakeGoalTx{active: active, found: true, res: bitsgoals.AddResult{Goal: unlocked, Counted: true, JustUnlocked: true},
+			top: bitsgoals.Contributor{ChatterTwitchID: "42", ChatterLogin: "alice", Bits: 600}, topFound: true})
 		etx := &fakeEffectTx{}
-		if err := GoalEffect("ch", true)(etx, cheer); err != nil {
+		if err := GoalEffect("ch", true, nil)(etx, cheer); err != nil {
 			t.Fatal(err)
 		}
 		if len(etx.appended) != 2 || etx.appended[0].Kind != KindGoal || etx.appended[1].Kind != KindGoalUnlocked ||
-			etx.appended[1].TwitchMessageId != "goal_unlocked:9" || string(etx.appended[0].Payload) != string(etx.appended[1].Payload) {
+			etx.appended[1].TwitchMessageId != "goal_unlocked:9" {
 			t.Fatalf("appended = %+v", etx.appended)
+		}
+		// The goal frame is byte-identical to a plain GoalPayload.
+		wantGoal := `{"id":9,"title":"Confetti","current":1000,"target":1000,"status":"unlocked","effect_key":"confetti"}`
+		if got := string(etx.appended[0].Payload); got != wantGoal {
+			t.Fatalf("goal payload = %s, want %s", got, wantGoal)
+		}
+		wantUnlocked := `{"id":9,"title":"Confetti","current":1000,"target":1000,"status":"unlocked","effect_key":"confetti",` +
+			`"top_contributor":{"name":"alice","bits":600,"anonymous":false}}`
+		if got := string(etx.appended[1].Payload); got != wantUnlocked {
+			t.Fatalf("goal_unlocked payload = %s, want %s", got, wantUnlocked)
+		}
+	})
+
+	t.Run("goal_unlocked omits top_contributor when there is none", func(t *testing.T) {
+		withGoalTx(t, &fakeGoalTx{active: active, found: true, res: bitsgoals.AddResult{Goal: unlocked, Counted: true, JustUnlocked: true}})
+		etx := &fakeEffectTx{}
+		if err := GoalEffect("ch", true, nil)(etx, cheer); err != nil {
+			t.Fatal(err)
+		}
+		if len(etx.appended) != 2 || string(etx.appended[0].Payload) != string(etx.appended[1].Payload) {
+			t.Fatalf("appended = %+v", etx.appended)
+		}
+	})
+
+	t.Run("failed top contributor lookup is warned and omitted, not rolled back", func(t *testing.T) {
+		boom := errors.New("boom")
+		withGoalTx(t, &fakeGoalTx{active: active, found: true, res: bitsgoals.AddResult{Goal: unlocked, Counted: true, JustUnlocked: true},
+			top: bitsgoals.Contributor{ChatterLogin: "alice", Bits: 1}, topFound: true, topErr: boom})
+		etx := &fakeEffectTx{}
+		var warned []error
+		if err := GoalEffect("ch", true, func(err error) { warned = append(warned, err) })(etx, cheer); err != nil {
+			t.Fatalf("err = %v, want nil (display-only lookup)", err)
+		}
+		if len(warned) != 1 || !errors.Is(warned[0], boom) {
+			t.Fatalf("warned = %v", warned)
+		}
+		if len(etx.appended) != 2 || etx.appended[1].Kind != KindGoalUnlocked ||
+			strings.Contains(string(etx.appended[1].Payload), "top_contributor") {
+			t.Fatalf("appended = %+v", etx.appended)
+		}
+		// A nil warn is allowed.
+		etx = &fakeEffectTx{}
+		if err := GoalEffect("ch", true, nil)(etx, cheer); err != nil || len(etx.appended) != 2 {
+			t.Fatalf("nil warn: err=%v appended=%+v", err, etx.appended)
+		}
+	})
+
+	t.Run("progress without unlock does not look up the top contributor", func(t *testing.T) {
+		gtx := &fakeGoalTx{active: active, found: true, res: bitsgoals.AddResult{Goal: progressed, Counted: true}}
+		withGoalTx(t, gtx)
+		if err := GoalEffect("ch", true, nil)(&fakeEffectTx{}, cheer); err != nil || gtx.topCalls != 0 {
+			t.Fatalf("err=%v topCalls=%d", err, gtx.topCalls)
 		}
 	})
 
@@ -173,7 +235,7 @@ func TestGoalEffect(t *testing.T) {
 		for name, tc := range cases {
 			withGoalTx(t, tc.tx)
 			etx := &fakeEffectTx{}
-			if err := GoalEffect("ch", tc.emit)(etx, cheer); err != nil || len(etx.appended) != 0 {
+			if err := GoalEffect("ch", tc.emit, nil)(etx, cheer); err != nil || len(etx.appended) != 0 {
 				t.Fatalf("%s: err=%v appended=%+v", name, err, etx.appended)
 			}
 		}
@@ -183,7 +245,7 @@ func TestGoalEffect(t *testing.T) {
 		gtx := &fakeGoalTx{active: active, found: true}
 		withGoalTx(t, gtx)
 		red := Event{Kind: KindRedemption, TwitchMessageId: "m", Payload: mustJSON(t, RedemptionPayload{})}
-		if err := GoalEffect("ch", true)(&fakeEffectTx{}, red); err != nil || len(gtx.adds) != 0 {
+		if err := GoalEffect("ch", true, nil)(&fakeEffectTx{}, red); err != nil || len(gtx.adds) != 0 {
 			t.Fatalf("err=%v adds=%v", err, gtx.adds)
 		}
 	})
@@ -191,14 +253,45 @@ func TestGoalEffect(t *testing.T) {
 	t.Run("errors are returned so IngestWith can roll them back", func(t *testing.T) {
 		boom := errors.New("boom")
 		withGoalTx(t, &fakeGoalTx{active: active, found: true, err: boom})
-		if err := GoalEffect("ch", true)(&fakeEffectTx{}, cheer); !errors.Is(err, boom) {
+		if err := GoalEffect("ch", true, nil)(&fakeEffectTx{}, cheer); !errors.Is(err, boom) {
 			t.Fatalf("store error: %v", err)
 		}
 		withGoalTx(t, &fakeGoalTx{active: active, found: true, res: bitsgoals.AddResult{Goal: progressed, Counted: true}})
-		if err := GoalEffect("ch", true)(&fakeEffectTx{err: boom}, cheer); !errors.Is(err, boom) {
+		if err := GoalEffect("ch", true, nil)(&fakeEffectTx{err: boom}, cheer); !errors.Is(err, boom) {
 			t.Fatalf("append error: %v", err)
 		}
 	})
+}
+
+func TestGoalUnlockedPayloadJSON(t *testing.T) {
+	g := bitsgoals.Goal{ID: 9, Title: "Confetti", Target: 1000, Current: 1200, Status: "unlocked", EffectKey: "confetti"}
+	const base = `"id":9,"title":"Confetti","current":1200,"target":1000,"status":"unlocked","effect_key":"confetti"`
+	tests := []struct {
+		name  string
+		top   bitsgoals.Contributor
+		found bool
+		want  string
+	}{
+		{"named", bitsgoals.Contributor{ChatterTwitchID: "42", ChatterLogin: "alice", Bits: 700}, true,
+			`{` + base + `,"top_contributor":{"name":"alice","bits":700,"anonymous":false}}`},
+		{"anonymous pool is labelled Anonymous", bitsgoals.Contributor{ChatterTwitchID: bitsgoals.AnonymousChatterID, Bits: 900, Anonymous: true}, true,
+			`{` + base + `,"top_contributor":{"name":"Anonymous","bits":900,"anonymous":true}}`},
+		{"empty login stays empty", bitsgoals.Contributor{ChatterTwitchID: "44", Bits: 25}, true,
+			`{` + base + `,"top_contributor":{"name":"","bits":25,"anonymous":false}}`},
+		{"none is omitted", bitsgoals.Contributor{}, false, `{` + base + `}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := string(mustJSON(t, NewGoalUnlockedPayload(g, tc.top, tc.found)))
+			if got != tc.want {
+				t.Fatalf("got  %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+	// The plain goal payload is unchanged.
+	if got := string(mustJSON(t, NewGoalPayload(g))); got != `{`+base+`}` {
+		t.Fatalf("GoalPayload = %s", got)
+	}
 }
 
 func TestCallEffectRecoversPanic(t *testing.T) {
