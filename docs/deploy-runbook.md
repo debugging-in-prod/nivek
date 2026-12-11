@@ -234,6 +234,27 @@ reads or writes the tables yet.
 
 B2 (wiring Bits ingest to the store) will need this file applied first.
 
+### B3: `!goal` chat command
+
+No schema change. One seed row in `database/prod-apply-goal-command.sql`,
+applied in this order. B1's `database/prod-apply-bits-goals.sql` must already
+be applied.
+
+1. Merge/deploy the PR so core-api has `GET /bot/goal`, `POST /bot/goal` and
+   `POST /bot/goal/cancel`, and the bot has the `goal` handler. Restart
+   core-api (wait for healthy), then restart twitch-bot, and confirm a clean
+   boot in `journalctl -u twitch-bot`. `!goal` stays inactive until its row
+   exists.
+2. Only after step 1 is verified, apply `database/prod-apply-goal-command.sql`
+   (the `!goal` seed row) with steps 1–5 above: back up, apply, restart
+   core-api (wait for healthy), then restart the bot so it loads the row.
+   Before applying, check that no channel has a custom `!goal` (the global
+   builtin would shadow it); the query is in the file header.
+3. Smoke test as a mod in a channel the bot is in: `!goal` (expect
+   `No Bits goal is active. ...`), `!goal 500 test Test goal`
+   (`Goal set: Test goal, 500 Bits.`), `!goal` (progress line),
+   `!goal cancel` (`Goal cancelled.`). A non-mod's `!goal` gets no reply.
+
 ## Automated post-deploy check
 
 `.github/workflows/deploy-prod.yml` ends with a read-only smoke step. It sends

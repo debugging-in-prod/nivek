@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/bitsgoals"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/commands"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/hangman"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/promo"
@@ -106,6 +107,17 @@ type CoreAPIClient interface {
 	SlotsRefill(ctx context.Context, req slots.RefillRequest) (slots.RefillResponse, error)
 	// CurrencyTop returns the channel's top balances for !top. Read-only.
 	CurrencyTop(ctx context.Context, channelTwitchID string) (slots.LeaderboardResponse, error)
+
+	// GoalStatus returns the channel's group Bits goal for !goal: the active
+	// goal with its top contributors, else a recently unlocked goal, else none.
+	// Read-only.
+	GoalStatus(ctx context.Context, channelTwitchID string) (bitsgoals.StatusResponse, error)
+	// GoalCreate starts an active goal. A channel that already has one comes
+	// back as Status "exists" with that goal, not as an error.
+	GoalCreate(ctx context.Context, req bitsgoals.CreateRequest) (bitsgoals.CreateResponse, error)
+	// GoalCancel cancels the channel's active goal; Status "none" when there
+	// is none. Unlocked goals are never touched.
+	GoalCancel(ctx context.Context, channelTwitchID string) (bitsgoals.CancelResponse, error)
 }
 
 type coreAPIClientImpl struct {
@@ -636,6 +648,40 @@ func (c *coreAPIClientImpl) CurrencyTop(ctx context.Context, channelTwitchID str
 	var resp slots.LeaderboardResponse
 	if err := c.doCtx(ctx, http.MethodGet, GetBotCurrencyTop, q.Encode(), nil, &resp); err != nil {
 		return slots.LeaderboardResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) GoalStatus(ctx context.Context, channelTwitchID string) (bitsgoals.StatusResponse, error) {
+	q := url.Values{}
+	q.Set("channel_twitch_id", channelTwitchID)
+	var resp bitsgoals.StatusResponse
+	if err := c.doCtx(ctx, http.MethodGet, GetBotGoal, q.Encode(), nil, &resp); err != nil {
+		return bitsgoals.StatusResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) GoalCreate(ctx context.Context, req bitsgoals.CreateRequest) (bitsgoals.CreateResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return bitsgoals.CreateResponse{}, fmt.Errorf("marshal goal create: %w", err)
+	}
+	var resp bitsgoals.CreateResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotGoalCreate, "", body, &resp); err != nil {
+		return bitsgoals.CreateResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) GoalCancel(ctx context.Context, channelTwitchID string) (bitsgoals.CancelResponse, error) {
+	body, err := json.Marshal(bitsgoals.CancelRequest{ChannelTwitchID: channelTwitchID})
+	if err != nil {
+		return bitsgoals.CancelResponse{}, fmt.Errorf("marshal goal cancel: %w", err)
+	}
+	var resp bitsgoals.CancelResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotGoalCancel, "", body, &resp); err != nil {
+		return bitsgoals.CancelResponse{}, err
 	}
 	return resp, nil
 }

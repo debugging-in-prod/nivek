@@ -212,6 +212,21 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 		return
 	}
 
+	// !goal <bits> <effect> <title> takes a free-form title that may itself
+	// contain other command words. Same shape as !cmd: dispatched up front once
+	// its seed row is loaded, mods/broadcaster only (checked before the
+	// cooldown gate; anyone else gets no reply), and return so the title is
+	// never scanned for more commands.
+	if b.goalActive() && isGoalCommand(msg) {
+		if isModOrBroadcaster(&messageEvent) &&
+			b.commandAllowed(&messageEvent, goalTrigger, b.builtinCooldownSecs(goalTrigger)) {
+			log.Printf("[CMD-RECV] [%s] %s: %q", channel, chatter, msg)
+			messageEvent.matchedTrigger = goalTrigger
+			b.handleGoalCommand(&messageEvent)
+		}
+		return
+	}
+
 	// !slots takes an optional bet ("!slots 25"). Dispatch it up front, once
 	// the global !slots seed row has loaded, and return so whatever follows it
 	// is never scanned for more triggers: "!slots !balance" is one usage reply,
@@ -242,6 +257,11 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 		// same trigger falls through to the handling below (a channel can't shadow
 		// a builtin in v1).
 		if handler, ok := b.lookupCommand(msgword); ok {
+			// !goal later in a line (status only, see parseGoalArgs) is still
+			// mod-only: role check before the gate so others can't burn it.
+			if msgword == goalTrigger && !isModOrBroadcaster(&messageEvent) {
+				continue
+			}
 			// Central cooldown gate: silently skip a command still cooling down.
 			// !hangman guesses get their own short per-user window (cooldown.go).
 			var allowed bool

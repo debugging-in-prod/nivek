@@ -154,4 +154,10 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.POST(apilib.PostBotCurrencyBalance, bot.NewPostCurrencyBalanceEndpoint(svc), botAuth)
 	e.POST(apilib.PostBotSlotsRefill, bot.NewPostSlotsRefillEndpoint(svc), botAuth)
 	e.GET(apilib.GetBotCurrencyTop, bot.NewGetCurrencyTopEndpoint(svc), botAuth)
+	// !goal (group Bits goal, mods only; the bot checks the role). Create and
+	// cancel don't touch the overlay relay: counting and goal frames stay with
+	// the Bits ingest path.
+	e.GET(apilib.GetBotGoal, bot.NewGetGoalStatusEndpoint(svc), botAuth)
+	e.POST(apilib.PostBotGoalCreate, bot.NewPostGoalCreateEndpoint(svc), botAuth)
+	e.POST(apilib.PostBotGoalCancel, bot.NewPostGoalCancelEndpoint(svc), botAuth)
 }

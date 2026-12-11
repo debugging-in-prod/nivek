@@ -4,7 +4,9 @@
 //
 // B1 added the storage; B2 (CountBits, ingest.go) counts every newly ingested
 // cheer, power-up and Bits extension purchase inside the overlay relay's
-// ingest transaction (overlayrelay.GoalEffect). There is no chat command yet.
+// ingest transaction (overlayrelay.GoalEffect). B3 adds the request/response
+// types and input rules for the !goal chat builtin (create / show / cancel),
+// served by core-api's /bot/goal endpoints.
 //
 // Rules the store enforces:
 //   - At most one active goal per channel (partial unique index on
@@ -97,9 +99,92 @@ type AddResult struct {
 	JustUnlocked bool
 }
 
+// AnonymousDisplayName is how an anonymous contributor (AnonymousChatterID) is
+// labelled in a list of contributors. It is a label, not a login: anonymous
+// Bits have no user behind them.
+const AnonymousDisplayName = "Anonymous"
+
+// ChatTopContributors is how many contributors the !goal status line shows.
+const ChatTopContributors = 3
+
 // Contributor is one chatter's total toward a goal.
 type Contributor struct {
 	ChatterTwitchID string `json:"chatter_twitch_id"`
-	ChatterLogin    string `json:"chatter_login"`
-	Bits            int64  `json:"bits"`
+	// ChatterLogin is the chatter's most recent login; always empty for the
+	// anonymous row.
+	ChatterLogin string `json:"chatter_login"`
+	Bits         int64  `json:"bits"`
+	// Anonymous is true for the pooled anonymous row (AnonymousChatterID).
+	// Consumers label it with DisplayName instead of a login.
+	Anonymous bool `json:"anonymous"`
+}
+
+// DisplayName is the name to show for the contributor: AnonymousDisplayName
+// for the anonymous row, otherwise the login (which may be empty if Twitch
+// sent none; the caller picks its own placeholder then). It never invents a
+// login.
+func (c Contributor) DisplayName() string {
+	if c.Anonymous || c.ChatterTwitchID == AnonymousChatterID {
+		return AnonymousDisplayName
+	}
+	return c.ChatterLogin
+}
+
+// newContributor builds a Contributor from a TopContributors row, flagging the
+// anonymous pool.
+func newContributor(chatterTwitchID, chatterLogin string, bits int64) Contributor {
+	anon := chatterTwitchID == AnonymousChatterID
+	if anon {
+		chatterLogin = ""
+	}
+	return Contributor{ChatterTwitchID: chatterTwitchID, ChatterLogin: chatterLogin, Bits: bits, Anonymous: anon}
+}
+
+// Chat-command API (bot <-> core-api, the !goal builtin). The bot never talks
+// to Postgres; these are the bodies of the signed /bot/goal endpoints.
+
+// StatusResponse is the body of GET /bot/goal. Goal is the channel's active
+// goal, else one that unlocked within the display window, else nil. Top holds
+// up to ChatTopContributors contributors of an active goal (empty otherwise).
+type StatusResponse struct {
+	Goal *Goal         `json:"goal"`
+	Top  []Contributor `json:"top"`
+}
+
+// CreateRequest is the body of POST /bot/goal.
+type CreateRequest struct {
+	ChannelTwitchID string `json:"channel_twitch_id"`
+	Target          int64  `json:"target"`
+	EffectKey       string `json:"effect_key"`
+	Title           string `json:"title"`
+}
+
+// Outcomes of POST /bot/goal and POST /bot/goal/cancel. A refused request
+// (already active / nothing to cancel) is a 200 with its outcome, not an
+// error, so the bot can say why (same pattern as commands.ChatManageResult).
+const (
+	CreateStatusCreated = "created"
+	CreateStatusExists  = "exists"
+	CancelStatusDone    = "cancelled"
+	CancelStatusNone    = "none"
+)
+
+// CreateResponse is the body of POST /bot/goal. Goal is the new goal for
+// "created", and the goal already active for "exists" (nil if it ended in the
+// meantime).
+type CreateResponse struct {
+	Status string `json:"status"`
+	Goal   *Goal  `json:"goal"`
+}
+
+// CancelRequest is the body of POST /bot/goal/cancel.
+type CancelRequest struct {
+	ChannelTwitchID string `json:"channel_twitch_id"`
+}
+
+// CancelResponse is the body of POST /bot/goal/cancel. Goal is the cancelled
+// goal for "cancelled", nil for "none".
+type CancelResponse struct {
+	Status string `json:"status"`
+	Goal   *Goal  `json:"goal"`
 }
