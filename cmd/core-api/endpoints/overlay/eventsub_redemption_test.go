@@ -27,27 +27,61 @@ type fakeIngester struct {
 	isNew   bool
 	err     error
 	ingests []overlayrelay.Incoming
+
+	// IngestWith: what a new event's effect produced, and which ingests came
+	// with an effect.
+	followUps   []overlayrelay.Event
+	effectErr   error
+	withEffect  []bool
+	hasDevice   bool
+	deviceErr   error
+	deviceCalls int
 }
 
 func (f *fakeIngester) Ingest(in overlayrelay.Incoming) (overlayrelay.Event, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ingests = append(f.ingests, in)
+	f.withEffect = append(f.withEffect, false)
 	if f.err != nil {
 		return overlayrelay.Event{}, false, f.err
 	}
 	return overlayrelay.Event{UserId: 7, Seq: int64(len(f.ingests)), TwitchMessageId: in.TwitchMessageID, Kind: in.Kind, Payload: in.Payload}, f.isNew, nil
 }
 
+func (f *fakeIngester) IngestWith(in overlayrelay.Incoming, effect overlayrelay.Effect) (overlayrelay.IngestResult, error) {
+	event, isNew, err := f.Ingest(in)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.withEffect[len(f.withEffect)-1] = effect != nil
+	if err != nil {
+		return overlayrelay.IngestResult{}, err
+	}
+	res := overlayrelay.IngestResult{Event: event, IsNew: isNew}
+	if isNew {
+		res.FollowUps, res.EffectErr = f.followUps, f.effectErr
+	}
+	return res, nil
+}
+
+func (f *fakeIngester) HasActiveDevice(string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deviceCalls++
+	return f.hasDevice, f.deviceErr
+}
+
 type fakePusher struct {
 	mu     sync.Mutex
 	pushes int
+	frames []overlayrelay.ServerFrame
 }
 
-func (f *fakePusher) Push(int, overlayrelay.ServerFrame) {
+func (f *fakePusher) Push(_ int, frame overlayrelay.ServerFrame) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pushes++
+	f.frames = append(f.frames, frame)
 }
 
 type fakeCreditor struct {

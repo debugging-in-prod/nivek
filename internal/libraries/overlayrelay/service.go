@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/bitsgoals"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/user"
 	"github.com/upper/db/v4"
@@ -37,7 +38,17 @@ const MaxReplay = 500
 
 type Service interface {
 	Ingest(in Incoming) (Event, bool, error)
+	// IngestWith is Ingest plus effect, run in the same transaction only when
+	// the event is new. A failing or panicking effect is rolled back to a
+	// savepoint and reported in IngestResult.EffectErr; the event itself still
+	// commits. See IngestWith on service for the full contract.
+	IngestWith(in Incoming, effect Effect) (IngestResult, error)
 	EventsAfter(userID int, since int64, limit int) ([]Event, error)
+
+	// CurrentGoal returns the Bits goal a user's overlay should draw on
+	// connect: the active goal, else one unlocked within
+	// GoalStateUnlockedWindow of now. found is false when there is neither.
+	CurrentGoal(userID int, now time.Time) (goal bitsgoals.Goal, found bool, err error)
 
 	CreateDevice(userID int, label string) (string, Device, error)
 	AuthenticateDevice(token string) (*Device, error)
@@ -79,26 +90,13 @@ func (s *service) session() db.Session {
 // that cannot be undone. Deduplication therefore lives here, at the durable
 // boundary, rather than anywhere downstream.
 func (s *service) Ingest(in Incoming) (Event, bool, error) {
-	broadcaster, err := s.users.GetUserByBroadcasterId(in.BroadcasterUserID)
+	userID, err := s.resolveBroadcaster(in.BroadcasterUserID)
 	if err != nil {
-		// A genuine no-such-row is the expected "subscription outlived the
-		// account" case: report it as ErrUnknownBroadcaster so the handler acks
-		// (204) and Twitch stops retrying. Any OTHER error is a transient DB
-		// failure -- surface it unchanged so the handler returns 5xx and Twitch
-		// retries, rather than acking and losing a paid event forever.
-		if errors.Is(err, db.ErrNoMoreRows) {
-			return Event{}, false, fmt.Errorf("%w: %s", ErrUnknownBroadcaster, in.BroadcasterUserID)
-		}
-		return Event{}, false, fmt.Errorf("resolve broadcaster %s: %w", in.BroadcasterUserID, err)
-	}
-	if broadcaster == nil {
-		// Defensive: .One() never returns (nil, nil), but a nil user with no
-		// error still means we have nowhere to attribute the event.
-		return Event{}, false, fmt.Errorf("%w: %s", ErrUnknownBroadcaster, in.BroadcasterUserID)
+		return Event{}, false, err
 	}
 
 	for attempt := 0; attempt < seqRetries; attempt++ {
-		event, inserted, err := s.appendEvent(broadcaster.Id, in)
+		event, inserted, err := appendEvent(s.session(), userID, in)
 		if err == nil {
 			return event, inserted, nil
 		}
@@ -112,13 +110,38 @@ func (s *service) Ingest(in Incoming) (Event, bool, error) {
 	return Event{}, false, fmt.Errorf("append event: exhausted %d attempts competing for a cursor position", seqRetries)
 }
 
-// appendEvent assigns the next per-user cursor position and inserts.
+// resolveBroadcaster maps a Twitch broadcaster id to the local user id.
+func (s *service) resolveBroadcaster(broadcasterTwitchID string) (int, error) {
+	broadcaster, err := s.users.GetUserByBroadcasterId(broadcasterTwitchID)
+	if err != nil {
+		// A genuine no-such-row is the expected "subscription outlived the
+		// account" case: report it as ErrUnknownBroadcaster so the handler acks
+		// (204) and Twitch stops retrying. Any OTHER error is a transient DB
+		// failure -- surface it unchanged so the handler returns 5xx and Twitch
+		// retries, rather than acking and losing a paid event forever.
+		if errors.Is(err, db.ErrNoMoreRows) {
+			return 0, fmt.Errorf("%w: %s", ErrUnknownBroadcaster, broadcasterTwitchID)
+		}
+		return 0, fmt.Errorf("resolve broadcaster %s: %w", broadcasterTwitchID, err)
+	}
+	if broadcaster == nil {
+		// Defensive: .One() never returns (nil, nil), but a nil user with no
+		// error still means we have nowhere to attribute the event.
+		return 0, fmt.Errorf("%w: %s", ErrUnknownBroadcaster, broadcasterTwitchID)
+	}
+	return broadcaster.Id, nil
+}
+
+// appendEvent assigns the next per-user cursor position and inserts, on sess
+// (the default session, or a transaction's).
 //
 // The seq subquery and the insert are one statement so they share a snapshot;
 // the UNIQUE (user_id, seq) constraint converts a lost race into an error the
 // caller retries, instead of two events quietly sharing a position and one of
-// them becoming unreachable to a cursor reader.
-func (s *service) appendEvent(userID int, in Incoming) (Event, bool, error) {
+// them becoming unreachable to a cursor reader. Inside a transaction the
+// subquery also sees the transaction's own earlier inserts, so several appends
+// in one transaction get consecutive seqs.
+func appendEvent(sess db.Session, userID int, in Incoming) (Event, bool, error) {
 	const query = `
 		INSERT INTO nivek.overlay_event (user_id, seq, twitch_message_id, kind, payload)
 		SELECT $1, COALESCE(MAX(seq), 0) + 1, $2, $3, $4::jsonb
@@ -126,7 +149,7 @@ func (s *service) appendEvent(userID int, in Incoming) (Event, bool, error) {
 		ON CONFLICT ON CONSTRAINT overlay_event_message_uniq DO NOTHING
 		RETURNING seq, created_at`
 
-	row, err := s.session().SQL().QueryRow(query, userID, in.TwitchMessageID, string(in.Kind), string(in.Payload))
+	row, err := sess.SQL().QueryRow(query, userID, in.TwitchMessageID, string(in.Kind), string(in.Payload))
 	if err != nil {
 		return Event{}, false, fmt.Errorf("append event: %w", err)
 	}

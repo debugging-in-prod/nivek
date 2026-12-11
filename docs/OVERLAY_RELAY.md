@@ -86,6 +86,8 @@ undone.** Deduplication happens at ingest too, but the overlay is the last line.
 | `power_up` | Twitch EventSub `channel.custom_power_up_redemption.add` | `PowerUpPayload` |
 | `extension` | `POST /api/overlay/extension` (verified Bits receipt) | `ExtensionPayload` |
 | `slots` | `POST /api/bot/slots/spin` (a `!slots` chat spin, via the bot) | `SlotsPayload` |
+| `goal` | A Bits event (`cheer`, `power_up`, `extension`) that counted toward the channel's group Bits goal; also the after-ready state frame | `GoalPayload` |
+| `goal_unlocked` | The one contribution that unlocked a goal (right after its `goal` event) | `GoalPayload` |
 
 The payload structs live in `internal/libraries/overlayrelay/const.go`.
 
@@ -155,6 +157,110 @@ replays the backlog should not play a burst of stale spin animations. (Unlike a
 cheer, nothing is lost by skipping one: the currency was already settled
 server-side.) An overlay that doesn't know the kind logs it and still advances
 its cursor, which is safe.
+
+### `goal` and `goal_unlocked`
+
+Group Bits goals (roadmap B2). A channel has at most one active goal
+(`nivek.bits_goal`, managed by `internal/libraries/bitsgoals`). Every newly
+ingested Bits event adds its Bits to it, and the goal unlocks once when
+`current` reaches `target`.
+
+**Counting.** There is exactly one counting point per Bits source, the event's
+own ingest (`ingestAndPush` in `cmd/core-api/endpoints/overlay/eventsub.go`,
+shared by the EventSub webhook and the extension endpoint):
+
+| Source | Arrives through | Contribution key (`bits_goal_contribution.source_event_id`) |
+|---|---|---|
+| `cheer` | `POST /api/overlay/eventsub` (`channel.cheer`) | `cheer:<EventSub message id>` |
+| `power_up` | `POST /api/overlay/eventsub` (`channel.custom_power_up_redemption.add`) | `power_up:<EventSub message id>` |
+| `extension` | `POST /api/overlay/extension` | `extension:<Bits transaction id>` |
+
+The raw id is the same one the relay log dedupes on (`twitch_message_id`); the
+source prefix keeps ids from different Twitch systems from ever colliding in the
+globally unique contribution key. Rules: no active goal means nothing happens (no
+error, no event); Bits `<= 0` are skipped; an anonymous cheer counts with no
+identity, pooled under chatter id `anonymous` (an extension purchase is counted
+under the purchaser's id with an empty login). `redemption` and `slots` never
+count.
+
+**Error isolation.** The goal write is exactly-once with the Bits event and can
+never break it:
+
+- It runs in the **same transaction** as the event's dedupe insert
+  (`overlayrelay.Service.IngestWith`), only when the event is new. A Twitch
+  redelivery is a dedupe replay and counts nothing; a crash before commit loses
+  both, and Twitch retries both.
+- It runs inside a **`SAVEPOINT`**, and a panic is recovered. If the goal write
+  fails (an error aborts a Postgres transaction) or panics, the transaction is
+  rolled back to the savepoint, the error is logged (`[BitsGoals] ... goal
+  contribution skipped`), and the Bits event commits, is acknowledged and is
+  pushed exactly as before. Only that one contribution is lost; it is not
+  retried, because a redelivery is a replay.
+- If the savepoint statements themselves fail (the connection is gone), the
+  event's transaction can't commit either, and the request returns 500 like any
+  ingest failure, so Twitch retries.
+
+**Emission.** When a contribution counts, a `goal` event with the goal's full
+state is appended to the log **in the same transaction** (so it is durable
+exactly when the contribution is), and, on the one contribution that unlocks
+the goal, a `goal_unlocked` event right after it. They are pushed only after
+commit, after the Bits event, in seq order: `cheer` (seq N), `goal` (N+1),
+`goal_unlocked` (N+2). A replay or an event that doesn't count emits nothing.
+Goal events are only written for broadcasters with an active overlay device (the
+`slots` gate; a failed device lookup fails open); without one the goal is still
+counted.
+
+`id` is `goal:<goal id>:<current>` for `goal` (`current` strictly increases, so
+it is unique per step) and `goal_unlocked:<goal id>` for `goal_unlocked` (one per
+goal, so the log's unique constraint also guarantees a single unlock event).
+
+```json
+{"type":"event","event":{"seq":413,"kind":"goal","id":"goal:9:750","ts":"…",
+  "data":{"id":9,"title":"Confetti rain","current":750,"target":1000,"status":"active","effect_key":"confetti"}}}
+{"type":"event","event":{"seq":415,"kind":"goal","id":"goal:9:1200","ts":"…",
+  "data":{"id":9,"title":"Confetti rain","current":1200,"target":1000,"status":"unlocked","effect_key":"confetti"}}}
+{"type":"event","event":{"seq":416,"kind":"goal_unlocked","id":"goal_unlocked:9","ts":"…",
+  "data":{"id":9,"title":"Confetti rain","current":1200,"target":1000,"status":"unlocked","effect_key":"confetti"}}}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | int | Goal id. A new goal has a new id. |
+| `title` | string | Goal title (1-100 characters). |
+| `current` | int | Bits counted so far. Never decreases for one goal id; may overshoot `target`. |
+| `target` | int | Bits needed to unlock. |
+| `status` | string | `active`, `unlocked` (terminal) or `cancelled` (terminal; never sent today). |
+| `effect_key` | string | Identifier the overlay maps to an unlock effect; may be empty. |
+
+Every frame carries the full state, so the overlay draws from the latest one and
+never applies deltas. For a given goal id it may ignore a frame whose `current`
+is lower than what it already shows. `goal_unlocked` is the cue to play the
+unlock effect once.
+
+#### Goal state after `ready`
+
+After `hello` -> backlog -> `ready` (and any live frames buffered during the
+replay), the relay sends the broadcaster's current goal, if any, as one ordinary
+`event` frame of kind `goal` **with `seq` 0**:
+
+```json
+{"type":"event","event":{"seq":0,"kind":"goal","id":"goal_state:9:750","ts":"…",
+  "data":{"id":9,"title":"Confetti rain","current":750,"target":1000,"status":"active","effect_key":"confetti"}}}
+```
+
+- It is the active goal, or else the most recently unlocked goal if it unlocked
+  within the last 10 minutes (`overlayrelay.GoalStateUnlockedWindow`), so a
+  restarted overlay can draw the bar complete. Cancelled and older goals send
+  nothing; with no goal nothing extra is sent.
+- `seq` 0 means it is not in the replay log: it is never replayed, and it must
+  not move the cursor (the overlay only advances its cursor on a higher seq).
+- A failure to load the goal is logged and the connection carries on normally.
+
+**Older overlays.** An overlay that predates goals logs `goal` and
+`goal_unlocked` as unknown kinds with a warning and skips them. For the
+sequenced ones its cursor still advances, so nothing is replayed again; the
+seq-0 state frame leaves the cursor alone. The `hello`/backlog/`ready` sequence
+and every existing frame are unchanged.
 
 ### Client frames
 
@@ -230,13 +336,16 @@ The overlay-side client is `RSNivekRelay.gd` in the overlay repo
 (ridiculous-stream-overlay). It dials in, persists the `seq` cursor and sends it
 as `since`, and acts on `cheer`, `power_up` and `extension`. `redemption` frames
 are received (so the cursor advances) but left to the overlay's direct Twitch
-path. Any other kind, including `slots` until the overlay ships its slot
-animation, is logged as unknown and the cursor still advances.
+path. Any other kind, including `goal` and `goal_unlocked` until the overlay
+ships its goal bar, is logged as unknown with a warning and skipped; the cursor
+still advances for sequenced events.
 
 ## Not yet built
 
 - **`slots` animation in the overlay.** The event and payload above are live on
   the nivek side; the overlay change that animates them is a separate PR.
+- **Goal bar in the overlay.** `goal` / `goal_unlocked` and the after-ready
+  state frame are live on the nivek side; drawing them is a separate overlay PR.
 - Broadcasters authorised before `bits:read` and `channel:read:redemptions` were
   added to the OAuth scope string hold tokens without them and must sign in
   again. A 403 from subscription creation is logged and skipped (it heals when

@@ -38,7 +38,52 @@ const (
 	// KindSlots is a !slots spin result. Produced by core-api's bot spin
 	// endpoint (POST /bot/slots/spin), not by Twitch EventSub.
 	KindSlots Kind = "slots"
+	// KindGoal carries a group Bits goal's full state (GoalPayload). Produced
+	// in the same transaction as the Bits event (cheer, power_up, extension)
+	// that counted toward the goal, and also sent once after "ready" without a
+	// seq (GoalStateFrame).
+	KindGoal Kind = "goal"
+	// KindGoalUnlocked has the same GoalPayload and is produced exactly once
+	// per goal, right after the KindGoal event of the contribution that
+	// unlocked it.
+	KindGoalUnlocked Kind = "goal_unlocked"
 )
+
+// GoalPayload is a group Bits goal's full state, for KindGoal and
+// KindGoalUnlocked. Every frame carries everything the overlay needs to draw
+// the bar, so a client never has to apply deltas. For one goal id, current
+// never decreases. This is a contract with the overlay client: keep the field
+// names stable.
+type GoalPayload struct {
+	ID        int64  `json:"id"`
+	Title     string `json:"title"`
+	Current   int64  `json:"current"`
+	Target    int64  `json:"target"`
+	Status    string `json:"status"`
+	EffectKey string `json:"effect_key"`
+}
+
+const (
+	// GoalMessageIDPrefix namespaces a goal progress event's id
+	// ("goal:<goal id>:<current>"). current strictly increases with every
+	// counted contribution, so the id is unique per progress step and fits
+	// overlay_event.twitch_message_id (VARCHAR(64)) whatever the source id.
+	GoalMessageIDPrefix = "goal:"
+	// GoalUnlockedMessageIDPrefix namespaces the unlock event's id
+	// ("goal_unlocked:<goal id>"). One id per goal, so the
+	// (user_id, twitch_message_id) unique constraint also guarantees the unlock
+	// is logged at most once.
+	GoalUnlockedMessageIDPrefix = "goal_unlocked:"
+	// GoalStateMessageIDPrefix namespaces the after-ready state frame's id
+	// ("goal_state:<goal id>:<current>"). That frame is never stored.
+	GoalStateMessageIDPrefix = "goal_state:"
+)
+
+// GoalStateUnlockedWindow is how long after an unlock the after-ready state
+// frame still shows the unlocked goal (when there is no active one), so an
+// overlay restarted just after an unlock can still draw the bar complete.
+// Older unlocks are history and send nothing.
+const GoalStateUnlockedWindow = 10 * time.Minute
 
 // Device is one registered overlay client. Token holds sha256(token) hex; the
 // plaintext exists only in the response to the mint call.

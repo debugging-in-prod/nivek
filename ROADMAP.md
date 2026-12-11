@@ -62,9 +62,30 @@ purchase in the channel adds to it, and the goal unlocks once at the target.
   `AddContribution` inside a caller's transaction (row-locked; replays count
   once; unlocks exactly once; contributions to a non-active goal are ignored
   and not recorded), and top contributors.
-- Nothing calls it yet: no ingest, relay, bot command or endpoint.
 - Rollout: [docs/deploy-runbook.md](docs/deploy-runbook.md#feature-rollout-group-bits-goals).
+
+**B2 (counting + overlay events, no chat):**
+
+- Every newly ingested cheer, power-up and Bits extension purchase counts
+  toward the channel's active goal, in the same transaction as the event's
+  own dedupe (one counting point per source; a redelivery counts nothing).
+  No active goal or Bits <= 0 is a no-op; anonymous cheers count, pooled
+  under chatter id `anonymous`.
+- The goal write runs under a `SAVEPOINT` with panic recovery: a goal failure
+  is logged and only that contribution is skipped; cheers, power-ups and
+  extension purchases are stored, acknowledged and relayed exactly as before.
+- New overlay relay kinds `goal` (full goal state, per counted contribution)
+  and `goal_unlocked` (exactly once per goal), written for broadcasters with an
+  active overlay device and pushed after commit. After `ready` the relay also
+  sends the current goal (active, or unlocked within 10 minutes) as an
+  unsequenced `goal` frame. Contract and old-overlay behaviour:
+  [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#goal-and-goal_unlocked).
+- Nothing is posted to Twitch chat; there is still no way to create a goal
+  except SQL. No new SQL: B1's `prod-apply-bits-goals.sql` must already be
+  applied; B2 only needs the core-api restart a deploy does.
 
 **Next:**
 
-- B2: wire Bits ingest (cheer, power-up, extension) to `AddContribution`.
+- B3: chat command to create / show / cancel a goal (through the bot's
+  cooldown gate and reply sanitiser).
+- Overlay goal bar (separate overlay PR, consumes `goal` / `goal_unlocked`).

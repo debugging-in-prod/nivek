@@ -2,8 +2,9 @@
 // Bits event in the channel adds to it, and the goal unlocks once when the
 // total reaches the target.
 //
-// This package is storage only (roadmap B1). Nothing calls it yet; B2 wires
-// Bits ingest to AddContribution.
+// B1 added the storage; B2 (CountBits, ingest.go) counts every newly ingested
+// cheer, power-up and Bits extension purchase inside the overlay relay's
+// ingest transaction (overlayrelay.GoalEffect). There is no chat command yet.
 //
 // Rules the store enforces:
 //   - At most one active goal per channel (partial unique index on

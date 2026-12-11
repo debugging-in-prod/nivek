@@ -49,9 +49,12 @@ func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, reg
 	return eventSubHandler(secret, svc.Logger(), relay, registry, ingestLocks, slots.NewChannelPointsService(svc))
 }
 
-// eventSubIngester is the part of overlayrelay.Service the webhook uses.
+// eventSubIngester is the part of overlayrelay.Service the webhook and the
+// extension endpoint use.
 type eventSubIngester interface {
 	Ingest(in overlayrelay.Incoming) (overlayrelay.Event, bool, error)
+	IngestWith(in overlayrelay.Incoming, effect overlayrelay.Effect) (overlayrelay.IngestResult, error)
+	HasActiveDevice(broadcasterTwitchID string) (bool, error)
 }
 
 // eventSubPusher is the part of *overlayrelay.Registry the webhook uses.
@@ -126,7 +129,7 @@ func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, re
 			return c.NoContent(http.StatusBadRequest)
 		}
 
-		if status, done := ingestAndPush(logger, relay, registry, ingestLocks, incoming); done {
+		if status, done := ingestAndPush(logger, "overlay eventsub", relay, registry, ingestLocks, incoming); done {
 			return c.NoContent(status)
 		}
 
@@ -153,28 +156,86 @@ func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, re
 // push (not just the append) is what keeps the outbox ordered.
 //
 // done is true when the handler must respond with status right away (an
-// unknown broadcaster or an ingest failure).
-func ingestAndPush(logger logrus.FieldLogger, relay eventSubIngester, registry eventSubPusher, ingestLocks *overlayrelay.KeyedMutex, incoming overlayrelay.Incoming) (status int, done bool) {
+// unknown broadcaster or an ingest failure). logTag prefixes log lines
+// ("overlay eventsub", "overlay extension").
+//
+// Group Bits goals: this is the one counting point for every Bits source.
+// cheer and power_up arrive only through the EventSub webhook and extension
+// purchases only through the extension endpoint, and both call this. A Bits
+// kind is ingested with IngestWith + GoalEffect, so the goal contribution
+// shares the event's transaction and dedupe (a redelivery is not new and
+// counts nothing), while a goal failure is rolled back to a savepoint and
+// logged without affecting the event or the response (see
+// overlayrelay.IngestWith). The goal and goal_unlocked events the effect
+// appends are pushed after commit, right after the Bits event, in seq order.
+func ingestAndPush(logger logrus.FieldLogger, logTag string, relay eventSubIngester, registry eventSubPusher, ingestLocks *overlayrelay.KeyedMutex, incoming overlayrelay.Incoming) (status int, done bool) {
+	// Outside the lock: a DB read that does not need to serialise.
+	effect := goalEffectFor(logger, logTag, relay, incoming)
+
 	unlock := ingestLocks.Lock(incoming.BroadcasterUserID)
 	defer unlock()
 
-	event, isNew, err := relay.Ingest(incoming)
+	res, err := ingest(relay, incoming, effect)
 	if err != nil {
 		if errors.Is(err, overlayrelay.ErrUnknownBroadcaster) {
-			logger.Warnf("overlay eventsub: %s", err.Error())
+			logger.Warnf("%s: %s", logTag, err.Error())
 			return http.StatusNoContent, true
 		}
 		// 5xx asks Twitch to retry, which is what we want for a transient
 		// database failure.
-		logger.Errorf("overlay eventsub ingest: %s", err.Error())
+		logger.Errorf("%s ingest: %s", logTag, err.Error())
 		return http.StatusInternalServerError, true
 	}
+	if res.EffectErr != nil {
+		// The event is stored and is pushed below; only the goal contribution
+		// was skipped. Ids and the error only: no payload, nothing secret.
+		logger.Errorf("[BitsGoals] %s: %s event %s for channel %s stored, goal contribution skipped: %v",
+			logTag, incoming.Kind, incoming.TwitchMessageID, incoming.BroadcasterUserID, res.EffectErr)
+	}
 
-	if isNew {
+	if res.IsNew {
+		event := res.Event
 		registry.Push(event.UserId, overlayrelay.ServerFrame{
 			Type:  overlayrelay.MsgEvent,
 			Event: &event,
 		})
+		for i := range res.FollowUps {
+			followUp := res.FollowUps[i]
+			registry.Push(followUp.UserId, overlayrelay.ServerFrame{
+				Type:  overlayrelay.MsgEvent,
+				Event: &followUp,
+			})
+		}
 	}
 	return http.StatusNoContent, false
+}
+
+// goalEffectFor returns the goal-counting effect for a Bits event, or nil for
+// every other kind (which then ingests exactly as before, via Ingest).
+//
+// Goal events are only written for broadcasters with an active overlay device,
+// the same gate !slots events use (and that cheer/power_up get implicitly from
+// their EventSub subscription). The goal is counted either way. A failed
+// device lookup fails open, like slots: an unused log row is better than a
+// missing progress update.
+func goalEffectFor(logger logrus.FieldLogger, logTag string, relay eventSubIngester, incoming overlayrelay.Incoming) overlayrelay.Effect {
+	if !overlayrelay.CountsTowardGoal(incoming.Kind) {
+		return nil
+	}
+	emit, err := relay.HasActiveDevice(incoming.BroadcasterUserID)
+	if err != nil {
+		logger.Warnf("[BitsGoals] %s: active-device check for %s failed, emitting goal events anyway: %v",
+			logTag, incoming.BroadcasterUserID, err)
+		emit = true
+	}
+	return overlayrelay.GoalEffect(incoming.BroadcasterUserID, emit)
+}
+
+// ingest runs Ingest, or IngestWith when there is an effect.
+func ingest(relay eventSubIngester, incoming overlayrelay.Incoming, effect overlayrelay.Effect) (overlayrelay.IngestResult, error) {
+	if effect == nil {
+		event, isNew, err := relay.Ingest(incoming)
+		return overlayrelay.IngestResult{Event: event, IsNew: isNew}, err
+	}
+	return relay.IngestWith(incoming, effect)
 }

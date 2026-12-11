@@ -9,6 +9,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/labstack/echo/v4"
+	"github.com/sirupsen/logrus"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/bitsgoals"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
 )
@@ -41,6 +43,24 @@ const (
 // cookie: the client is a desktop application, not a browser, and this keeps
 // the credential out of request logs and proxy access logs.
 func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry) echo.HandlerFunc {
+	return connectHandler(svc.Logger(), relay, registry, time.Now)
+}
+
+// connectRelay is the part of overlayrelay.Service the connect handler uses.
+type connectRelay interface {
+	AuthenticateDevice(token string) (*overlayrelay.Device, error)
+	EventsAfter(userID int, since int64, limit int) ([]overlayrelay.Event, error)
+	goalStateSource
+}
+
+// goalStateSource loads the goal an overlay should draw on connect.
+type goalStateSource interface {
+	CurrentGoal(userID int, now time.Time) (bitsgoals.Goal, bool, error)
+}
+
+// connectHandler is NewConnectEndpoint with its dependencies injected, so
+// tests can drive it without a database.
+func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *overlayrelay.Registry, now func() time.Time) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		// core-api sets ReadTimeout/WriteTimeout on its http.Server for the
 		// REST surface. Those deadlines are already on the underlying
@@ -50,11 +70,11 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 		// weakening the timeouts for every other route.
 		rc := http.NewResponseController(c.Response())
 		if err := rc.SetReadDeadline(time.Time{}); err != nil {
-			svc.Logger().Errorf("overlay connect: clear read deadline: %s", err.Error())
+			logger.Errorf("overlay connect: clear read deadline: %s", err.Error())
 			return c.NoContent(http.StatusInternalServerError)
 		}
 		if err := rc.SetWriteDeadline(time.Time{}); err != nil {
-			svc.Logger().Errorf("overlay connect: clear write deadline: %s", err.Error())
+			logger.Errorf("overlay connect: clear write deadline: %s", err.Error())
 			return c.NoContent(http.StatusInternalServerError)
 		}
 
@@ -65,7 +85,7 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 			InsecureSkipVerify: true,
 		})
 		if err != nil {
-			svc.Logger().Debugf("overlay connect: accept failed: %s", err.Error())
+			logger.Debugf("overlay connect: accept failed: %s", err.Error())
 			return nil
 		}
 		defer conn.CloseNow() //nolint:errcheck // best effort teardown
@@ -75,7 +95,7 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 
 		device, hello, err := readHello(ctx, conn, relay)
 		if err != nil {
-			svc.Logger().Debugf("overlay connect: handshake failed: %s", err.Error())
+			logger.Debugf("overlay connect: handshake failed: %s", err.Error())
 			_ = conn.Close(websocket.StatusPolicyViolation, "handshake failed")
 			return nil
 		}
@@ -83,10 +103,10 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 		registered := registry.Add(device.UserId, device.Id, cancel)
 		defer registry.Remove(registered)
 
-		svc.Logger().Infof("overlay connected: user=%d device=%d since=%d (%d attached)",
+		logger.Infof("overlay connected: user=%d device=%d since=%d (%d attached)",
 			device.UserId, device.Id, hello.Since, registry.Count())
 		defer func() {
-			svc.Logger().Infof("overlay disconnected: user=%d device=%d", device.UserId, device.Id)
+			logger.Infof("overlay disconnected: user=%d device=%d", device.UserId, device.Id)
 		}()
 
 		// Start the reader before replaying. coder/websocket needs a goroutine
@@ -146,7 +166,7 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 			}
 		}
 		shedOverloaded := func() {
-			svc.Logger().Infof("overlay connect: live backlog exceeded %d during replay for user %d; closing to continue on reconnect",
+			logger.Infof("overlay connect: live backlog exceeded %d during replay for user %d; closing to continue on reconnect",
 				maxReplayPerConn, device.UserId)
 			_ = conn.Close(websocket.StatusTryAgainLater, "overloaded during replay, reconnect to continue")
 		}
@@ -154,7 +174,7 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 		for {
 			backlog, err := relay.EventsAfter(device.UserId, cursor, overlayrelay.MaxReplay)
 			if err != nil {
-				svc.Logger().Errorf("overlay connect: replay for user %d: %s", device.UserId, err.Error())
+				logger.Errorf("overlay connect: replay for user %d: %s", device.UserId, err.Error())
 				_ = conn.Close(websocket.StatusInternalError, "replay failed")
 				return nil
 			}
@@ -179,7 +199,7 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 				break
 			}
 			if replayed >= maxReplayPerConn {
-				svc.Logger().Infof("overlay connect: replay budget (%d) reached for user %d at seq %d; closing to continue on reconnect",
+				logger.Infof("overlay connect: replay budget (%d) reached for user %d at seq %d; closing to continue on reconnect",
 					maxReplayPerConn, device.UserId, lastReplayedSeq)
 				_ = conn.Close(websocket.StatusTryAgainLater, "replay budget reached, reconnect to continue")
 				return nil
@@ -200,6 +220,17 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 			if frame.Type == overlayrelay.MsgEvent && frame.Event != nil && frame.Event.Seq <= lastReplayedSeq {
 				continue
 			}
+			if err := writeFrame(ctx, conn, frame); err != nil {
+				return nil
+			}
+		}
+
+		// The current Bits goal, if any, as one unsequenced "goal" frame, so an
+		// overlay that just (re)started can draw the bar without waiting for the
+		// next Bits event. It goes after ready and after the buffered live
+		// frames: it is read now, so it is at least as new as any of them.
+		// A failure to load it is logged and the connection carries on.
+		if frame, ok := goalStateFrame(logger, relay, device.UserId, now()); ok {
 			if err := writeFrame(ctx, conn, frame); err != nil {
 				return nil
 			}
@@ -238,8 +269,33 @@ func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, regi
 	}
 }
 
+// goalStateFrame builds the after-ready goal state frame for a user: the
+// active goal, else a goal unlocked within overlayrelay.GoalStateUnlockedWindow.
+// ok is false when there is no such goal or it could not be loaded (logged);
+// then nothing extra is sent.
+//
+// The frame is a normal "event" frame of kind "goal" with seq 0. It is not in
+// the replay log and moves no cursor. Overlays that predate goals log the
+// unknown kind once and carry on.
+func goalStateFrame(logger logrus.FieldLogger, goals goalStateSource, userID int, now time.Time) (overlayrelay.ServerFrame, bool) {
+	goal, found, err := goals.CurrentGoal(userID, now)
+	if err != nil {
+		logger.Warnf("[BitsGoals] overlay connect: load goal state for user %d: %v", userID, err)
+		return overlayrelay.ServerFrame{}, false
+	}
+	if !found {
+		return overlayrelay.ServerFrame{}, false
+	}
+	frame, err := overlayrelay.GoalStateFrame(goal, now)
+	if err != nil {
+		logger.Warnf("[BitsGoals] overlay connect: goal state frame for user %d: %v", userID, err)
+		return overlayrelay.ServerFrame{}, false
+	}
+	return frame, true
+}
+
 // readHello consumes and authenticates the first frame.
-func readHello(ctx context.Context, conn *websocket.Conn, relay overlayrelay.Service) (*overlayrelay.Device, overlayrelay.Hello, error) {
+func readHello(ctx context.Context, conn *websocket.Conn, relay connectRelay) (*overlayrelay.Device, overlayrelay.Hello, error) {
 	helloCtx, cancel := context.WithTimeout(ctx, helloTimeout)
 	defer cancel()
 
