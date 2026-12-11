@@ -102,8 +102,15 @@ purchase in the channel adds to it, and the goal unlocks once at the target.
   Nothing is posted unprompted (the overlay shows the unlock). A core-api
   failure is logged and silent.
 - core-api endpoints (bot HMAC): `GET /bot/goal`, `POST /bot/goal`,
-  `POST /bot/goal/cancel`, backed by `bitsgoals.Store`. Counting and overlay
-  relay frames are unchanged.
+  `POST /bot/goal/cancel`, backed by `bitsgoals.Store`. Counting is unchanged.
+- Follow-up: a successful create or cancel also appends and pushes a full-state
+  `goal` relay frame (`status` `active` / `cancelled`, id
+  `goal:<id>:active` / `goal:<id>:cancelled`), in the same transaction as the
+  goal write and pushed after commit, gated on an active overlay device. The
+  overlay stops showing a cancelled goal right away. No-op calls push nothing,
+  and a failed append or push never fails the command. See
+  [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#goal-frames-on-goal-create-and-cancel).
+  No SQL, no bot change; core-api deploy only.
 - Anonymous contributions are labelled: `bitsgoals.Contributor` has an
   `anonymous` flag and `DisplayName()` (`Anonymous`), never a login.
 - Rollout: [docs/deploy-runbook.md](docs/deploy-runbook.md#b3-goal-chat-command)

@@ -1,6 +1,7 @@
 package overlayrelay
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,11 @@ type Service interface {
 	// connect: the active goal, else one unlocked within
 	// GoalStateUnlockedWindow of now. found is false when there is neither.
 	CurrentGoal(userID int, now time.Time) (goal bitsgoals.Goal, found bool, err error)
+	// ChangeGoal runs a !goal create or cancel in one transaction and, when it
+	// succeeds and emit is true, appends a KindGoal event with the goal's full
+	// state in the same transaction. An append failure never fails the change.
+	// See ChangeGoal on service for the full contract.
+	ChangeGoal(ctx context.Context, channelTwitchID string, emit bool, change GoalChange) (GoalChangeResult, error)
 
 	CreateDevice(userID int, label string) (string, Device, error)
 	AuthenticateDevice(token string) (*Device, error)
