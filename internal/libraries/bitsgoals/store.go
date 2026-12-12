@@ -222,8 +222,9 @@ const topContributorSavepoint = "bits_goal_top_contributor"
 // transaction. The query runs in its own savepoint: in Postgres a failed
 // statement aborts the whole transaction, so without it the caller could not
 // treat a failed lookup as non-fatal. On a query error the savepoint is rolled
-// back and the caller's transaction stays usable; if even that rollback fails
-// (the connection is gone), both errors are returned. Read-only.
+// back and released, and the caller's transaction stays usable; if the
+// rollback or release fails (the connection is gone), both errors are
+// returned. Read-only.
 func (t *dbTx) TopContributor(goalID int64) (Contributor, bool, error) {
 	if _, err := t.sess.SQL().ExecContext(t.ctx, "SAVEPOINT "+topContributorSavepoint); err != nil {
 		return Contributor{}, false, fmt.Errorf("top bits goal contributor %d: savepoint: %w", goalID, err)
@@ -232,6 +233,11 @@ func (t *dbTx) TopContributor(goalID int64) (Contributor, bool, error) {
 	if err != nil {
 		if _, rbErr := t.sess.SQL().ExecContext(t.ctx, "ROLLBACK TO SAVEPOINT "+topContributorSavepoint); rbErr != nil {
 			return Contributor{}, false, errors.Join(err, fmt.Errorf("rollback top contributor savepoint: %w", rbErr))
+		}
+		// ROLLBACK TO keeps the savepoint defined; release it so a caller
+		// that keeps using the transaction does not accumulate savepoints.
+		if _, relErr := t.sess.SQL().ExecContext(t.ctx, "RELEASE SAVEPOINT "+topContributorSavepoint); relErr != nil {
+			return Contributor{}, false, errors.Join(err, fmt.Errorf("release top contributor savepoint: %w", relErr))
 		}
 		return Contributor{}, false, err
 	}
