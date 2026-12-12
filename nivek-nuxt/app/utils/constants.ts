@@ -37,6 +37,9 @@ export const API_ROUTES = {
     GetStalk: '/stalk',
     PostStalk: '/stalk',
     DeleteStalk: '/stalk',
+    GetGoal: '/goal',
+    PostGoal: '/goal',
+    DeleteGoal: '/goal',
   },
 } as const
 
@@ -49,3 +52,10 @@ export const ROLES = ['everyone', 'sub', 'vip', 'mod', 'broadcaster'] as const
 // internal/libraries/commands/validate.go; the server enforces them.
 export const MIN_COOLDOWN = 5
 export const MAX_COOLDOWN = 3600
+
+// Bits goal limits. Mirror `MaxTarget`, `MaxEffectKeyLen` and `MaxTitleLen` in
+// internal/libraries/bitsgoals/const.go; the server enforces them (the same
+// rules as the !goal chat command).
+export const GOAL_MAX_TARGET = 1_000_000_000
+export const GOAL_MAX_EFFECT_LEN = 64
+export const GOAL_MAX_TITLE_LEN = 100
