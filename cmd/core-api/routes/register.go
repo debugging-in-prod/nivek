@@ -158,7 +158,7 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// cancel also relay a "goal" frame to the broadcaster's overlay, so they
 	// share the overlay relay, registry and ingest lock. Counting stays with
 	// the Bits ingest path.
-	e.GET(apilib.GetBotGoal, bot.NewGetGoalStatusEndpoint(svc), botAuth)
+	e.GET(apilib.GetBotGoal, bot.NewGetGoalStatusEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
 	e.POST(apilib.PostBotGoalCreate, bot.NewPostGoalCreateEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
 	e.POST(apilib.PostBotGoalCancel, bot.NewPostGoalCancelEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
 }

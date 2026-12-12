@@ -140,12 +140,18 @@ func (f *fakeGoalRelay) ChangeGoal(ctx context.Context, _ string, emit bool, cha
 // fakeGoalRelay (active device) and a recording pusher.
 func goalCreate(store *fakeGoalStore) (echo.HandlerFunc, *fakeGoalRelay, *fakePusher) {
 	relay, pusher := &fakeGoalRelay{store: store}, &fakePusher{}
-	return postGoalCreateHandler(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), relay, pusher
+	return postGoalCreateHandler(overlayrelay.NewGoalManager(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), quietLogger()), relay, pusher
 }
 
 func goalCancel(store *fakeGoalStore) (echo.HandlerFunc, *fakeGoalRelay, *fakePusher) {
 	relay, pusher := &fakeGoalRelay{store: store}, &fakePusher{}
-	return postGoalCancelHandler(relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), relay, pusher
+	return postGoalCancelHandler(overlayrelay.NewGoalManager(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), quietLogger()), relay, pusher
+}
+
+// statusManager builds a GoalManager over store for the read-only status
+// handler (the relay and pusher are never used by Status).
+func statusManager(store *fakeGoalStore) *overlayrelay.GoalManager {
+	return overlayrelay.NewGoalManager(store, &fakeGoalRelay{store: store}, &fakePusher{}, overlayrelay.NewKeyedMutex(), quietLogger())
 }
 
 // goalFrame returns the single pushed frame's goal payload.
@@ -187,7 +193,7 @@ func TestGoalStatusHandler(t *testing.T) {
 	t.Run("active with top", func(t *testing.T) {
 		t.Parallel()
 		store := &fakeGoalStore{display: active, displayFound: true, top: top}
-		rec := serve(getGoalStatusHandler(store, func() time.Time { return goalNow }, quietLogger()), http.MethodGet, "/?channel_twitch_id=9", "")
+		rec := serve(getGoalStatusHandler(statusManager(store), func() time.Time { return goalNow }, quietLogger()), http.MethodGet, "/?channel_twitch_id=9", "")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body)
 		}
@@ -211,7 +217,7 @@ func TestGoalStatusHandler(t *testing.T) {
 		unlocked := active
 		unlocked.Status, unlocked.Current = bitsgoals.StatusUnlocked, 520
 		store := &fakeGoalStore{display: unlocked, displayFound: true, top: top}
-		rec := serve(getGoalStatusHandler(store, time.Now, quietLogger()), http.MethodGet, "/?channel_twitch_id=9", "")
+		rec := serve(getGoalStatusHandler(statusManager(store), time.Now, quietLogger()), http.MethodGet, "/?channel_twitch_id=9", "")
 		got := decodeJSON[bitsgoals.StatusResponse](t, rec)
 		if rec.Code != http.StatusOK || got.Goal == nil || got.Goal.Status != bitsgoals.StatusUnlocked || got.Top == nil || len(got.Top) != 0 {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body)
@@ -223,7 +229,7 @@ func TestGoalStatusHandler(t *testing.T) {
 
 	t.Run("none", func(t *testing.T) {
 		t.Parallel()
-		rec := serve(getGoalStatusHandler(&fakeGoalStore{}, time.Now, quietLogger()), http.MethodGet, "/?channel_twitch_id=9", "")
+		rec := serve(getGoalStatusHandler(statusManager(&fakeGoalStore{}), time.Now, quietLogger()), http.MethodGet, "/?channel_twitch_id=9", "")
 		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"goal":null,"top":[]}` {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body)
 		}
@@ -231,7 +237,7 @@ func TestGoalStatusHandler(t *testing.T) {
 
 	t.Run("bad channel", func(t *testing.T) {
 		t.Parallel()
-		h := getGoalStatusHandler(&fakeGoalStore{}, time.Now, quietLogger())
+		h := getGoalStatusHandler(statusManager(&fakeGoalStore{}), time.Now, quietLogger())
 		for _, target := range []string{"/", "/?channel_twitch_id=" + strings.Repeat("9", bitsgoals.MaxIDLen+1)} {
 			if rec := serve(h, http.MethodGet, target, ""); rec.Code != http.StatusBadRequest {
 				t.Fatalf("%s: status %d", target, rec.Code)
@@ -245,7 +251,7 @@ func TestGoalStatusHandler(t *testing.T) {
 			"display": {displayErr: errors.New("pq: secret detail")},
 			"top":     {display: active, displayFound: true, topErr: errors.New("pq: secret detail")},
 		} {
-			rec := serve(getGoalStatusHandler(store, time.Now, quietLogger()), http.MethodGet, "/?channel_twitch_id=9", "")
+			rec := serve(getGoalStatusHandler(statusManager(store), time.Now, quietLogger()), http.MethodGet, "/?channel_twitch_id=9", "")
 			if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "secret") {
 				t.Fatalf("%s: status %d body %s", name, rec.Code, rec.Body)
 			}
@@ -301,7 +307,7 @@ func TestGoalCreateHandler(t *testing.T) {
 		t.Parallel()
 		store := &fakeGoalStore{}
 		relay, pusher := &fakeGoalRelay{store: store, noDevice: true}, &fakePusher{}
-		h := postGoalCreateHandler(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger())
+		h := postGoalCreateHandler(overlayrelay.NewGoalManager(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), quietLogger())
 		rec := serve(h, http.MethodPost, "/", body)
 		if rec.Code != http.StatusOK || decodeJSON[bitsgoals.CreateResponse](t, rec).Status != bitsgoals.CreateStatusCreated {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body)
@@ -315,7 +321,7 @@ func TestGoalCreateHandler(t *testing.T) {
 		t.Parallel()
 		store := &fakeGoalStore{}
 		relay, pusher := &fakeGoalRelay{store: store, deviceErr: errors.New("db down")}, &fakePusher{}
-		rec := serve(postGoalCreateHandler(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), http.MethodPost, "/", body)
+		rec := serve(postGoalCreateHandler(overlayrelay.NewGoalManager(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), quietLogger()), http.MethodPost, "/", body)
 		if rec.Code != http.StatusOK || len(relay.emits) != 1 || !relay.emits[0] || len(pusher.frames) != 1 {
 			t.Fatalf("status %d emits %v pushed %d", rec.Code, relay.emits, len(pusher.frames))
 		}
@@ -325,7 +331,7 @@ func TestGoalCreateHandler(t *testing.T) {
 		t.Parallel()
 		store := &fakeGoalStore{}
 		relay, pusher := &fakeGoalRelay{store: store, appendErr: errors.New("append goal event: boom")}, &fakePusher{}
-		rec := serve(postGoalCreateHandler(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), http.MethodPost, "/", body)
+		rec := serve(postGoalCreateHandler(overlayrelay.NewGoalManager(store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), quietLogger()), http.MethodPost, "/", body)
 		got := decodeJSON[bitsgoals.CreateResponse](t, rec)
 		if rec.Code != http.StatusOK || got.Status != bitsgoals.CreateStatusCreated || got.Goal == nil || got.Goal.ID != 7 {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body)
@@ -346,7 +352,7 @@ func TestGoalCreateHandler(t *testing.T) {
 			registry.Push(7, overlayrelay.ServerFrame{Type: overlayrelay.MsgPong})
 		}
 		store := &fakeGoalStore{}
-		h := postGoalCreateHandler(store, &fakeGoalRelay{store: store}, registry, overlayrelay.NewKeyedMutex(), quietLogger())
+		h := postGoalCreateHandler(overlayrelay.NewGoalManager(store, &fakeGoalRelay{store: store}, registry, overlayrelay.NewKeyedMutex(), quietLogger()), quietLogger())
 		rec := serve(h, http.MethodPost, "/", body)
 		if rec.Code != http.StatusOK || decodeJSON[bitsgoals.CreateResponse](t, rec).Status != bitsgoals.CreateStatusCreated {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body)
@@ -456,7 +462,7 @@ func TestGoalCancelHandler(t *testing.T) {
 		t.Parallel()
 		store := &fakeGoalStore{active: active}
 		relay, pusher := &fakeGoalRelay{store: store, noDevice: true}, &fakePusher{}
-		rec := serve(postGoalCancelHandler(relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), http.MethodPost, "/", cancelBody)
+		rec := serve(postGoalCancelHandler(overlayrelay.NewGoalManager(relay.store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), quietLogger()), http.MethodPost, "/", cancelBody)
 		if rec.Code != http.StatusOK || decodeJSON[bitsgoals.CancelResponse](t, rec).Status != bitsgoals.CancelStatusDone {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body)
 		}
@@ -469,7 +475,7 @@ func TestGoalCancelHandler(t *testing.T) {
 		t.Parallel()
 		store := &fakeGoalStore{active: active}
 		relay, pusher := &fakeGoalRelay{store: store, appendErr: errors.New("append goal event: boom")}, &fakePusher{}
-		rec := serve(postGoalCancelHandler(relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), http.MethodPost, "/", cancelBody)
+		rec := serve(postGoalCancelHandler(overlayrelay.NewGoalManager(relay.store, relay, pusher, overlayrelay.NewKeyedMutex(), quietLogger()), quietLogger()), http.MethodPost, "/", cancelBody)
 		got := decodeJSON[bitsgoals.CancelResponse](t, rec)
 		if rec.Code != http.StatusOK || got.Status != bitsgoals.CancelStatusDone || got.Goal == nil || got.Goal.ID != 3 {
 			t.Fatalf("status %d body %s", rec.Code, rec.Body)
@@ -517,7 +523,7 @@ func TestGoalEndpointsRequireBotHMAC(t *testing.T) {
 	hmac := nivekmiddleware.NewHMACMiddleware(envKey)
 	e := echo.New()
 	g := e.Group("/api")
-	g.GET(apilib.GetBotGoal, getGoalStatusHandler(store, time.Now, quietLogger()), hmac)
+	g.GET(apilib.GetBotGoal, getGoalStatusHandler(statusManager(store), time.Now, quietLogger()), hmac)
 	createH, _, _ := goalCreate(store)
 	cancelH, _, _ := goalCancel(store)
 	g.POST(apilib.PostBotGoalCreate, createH, hmac)
