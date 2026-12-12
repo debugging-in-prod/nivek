@@ -86,7 +86,7 @@ undone.** Deduplication happens at ingest too, but the overlay is the last line.
 | `power_up` | Twitch EventSub `channel.custom_power_up_redemption.add` | `PowerUpPayload` |
 | `extension` | `POST /api/overlay/extension` (verified Bits receipt) | `ExtensionPayload` |
 | `slots` | `POST /api/bot/slots/spin` (a `!slots` chat spin, via the bot) | `SlotsPayload` |
-| `goal` | A Bits event (`cheer`, `power_up`, `extension`) that counted toward the channel's group Bits goal; a `!goal` create or cancel (`POST /api/bot/goal`, `POST /api/bot/goal/cancel`); also the after-ready state frame | `GoalPayload` |
+| `goal` | A Bits event (`cheer`, `power_up`, `extension`) that counted toward the channel's group Bits goal; a `!goal` create or cancel (`POST /api/bot/goal`, `POST /api/bot/goal/cancel`) or the same from the dashboard (`POST /api/goal`, `DELETE /api/goal`); also the after-ready state frame | `GoalPayload` |
 | `goal_unlocked` | The one contribution that unlocked a goal (right after its `goal` event) | `GoalUnlockedPayload` (`GoalPayload` + optional `top_contributor`) |
 
 The payload structs live in `internal/libraries/overlayrelay/const.go`.
@@ -265,6 +265,11 @@ successful `!goal cancel` (`POST /api/bot/goal/cancel`) each append one `goal`
 event with the goal's full state: `status` `active` (with `current` 0) after a
 create, `cancelled` after a cancel. The overlay shows a new goal at once and
 hides a cancelled one without waiting for the next Bits event or a reconnect.
+
+The dashboard's Bits goal panel (`POST /api/goal`, `DELETE /api/goal`, session
+auth, the broadcaster's own channel only) writes the exact same frames: both
+paths call `overlayrelay.GoalManager` (`Create` / `Cancel`), so the rules
+below apply to either.
 
 - **Same transaction.** The event is appended in the same transaction as the
   goal insert or update (`overlayrelay.Service.ChangeGoal`, which runs the
