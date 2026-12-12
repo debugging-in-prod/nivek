@@ -53,6 +53,13 @@ const (
 	PostStalk   = "/stalk"
 	DeleteStalk = "/stalk"
 
+	// Dashboard Bits goal (B6): the session user's own channel only. DELETE
+	// cancels the active goal. Same logic as the bot's /bot/goal routes
+	// (overlayrelay.GoalManager).
+	GetGoal    = "/goal"
+	PostGoal   = "/goal"
+	DeleteGoal = "/goal"
+
 	// Public usage analytics (issue #177): aggregate counts + public Twitch
 	// names only, cached 60s in core-api.
 	GetPublicStats = "/stats/public"

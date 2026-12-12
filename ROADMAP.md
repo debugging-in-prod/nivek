@@ -129,3 +129,13 @@ purchase in the channel adds to it, and the goal unlocks once at the target.
   [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#goal-and-goal_unlocked).
   No SQL, no bot change; core-api deploy only. The overlay side (effect +
   thank-you) is a separate overlay PR.
+- B6 (dashboard part done): a **Bits Goal** panel in the Nuxt dashboard shows
+  the active goal (title, effect, progress, top 3) and creates or cancels it.
+  core-api `GET /goal`, `POST /goal` (409 when one is active),
+  `DELETE /goal` (404 when none), session auth, the channel is always the
+  session user's linked Twitch id (broadcaster only: the dashboard has no mod
+  concept; mods keep `!goal`). Show/create/cancel logic moved into
+  `overlayrelay.GoalManager`, called by both these endpoints and `/bot/goal`,
+  so the validation and the overlay `goal` frame are identical. Nothing posts
+  to chat. No SQL, no bot change; core-api + web deploy only. The Twitch
+  Extension panel display is separate.

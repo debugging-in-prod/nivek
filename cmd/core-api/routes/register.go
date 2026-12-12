@@ -10,6 +10,7 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/dad"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/df"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/fishing"
+	goalEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/goal"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/overlay"
 	promoEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/promo"
 	stalkEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/stalk"
@@ -95,6 +96,14 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.GET(apilib.GetStalk, stalkEp.NewGetStalkEndpoint(svc), authenticated)
 	e.POST(apilib.PostStalk, stalkEp.NewSetStalkEndpoint(svc), authenticated)
 	e.DELETE(apilib.DeleteStalk, stalkEp.NewClearStalkEndpoint(svc), authenticated)
+
+	// Dashboard Bits goal: the session broadcaster's own channel only. Create
+	// and cancel run the same overlayrelay.GoalManager as !goal and relay the
+	// same "goal" frame, so they share the overlay relay, registry and ingest
+	// lock. Never posts to chat.
+	e.GET(apilib.GetGoal, goalEp.NewGetGoalEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), authenticated)
+	e.POST(apilib.PostGoal, goalEp.NewCreateGoalEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), authenticated)
+	e.DELETE(apilib.DeleteGoal, goalEp.NewCancelGoalEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), authenticated)
 
 	// Public DF dashboard and HMAC-authenticated ingest.
 	e.GET(apilib.GetDFSnapshot, df.NewGetSnapshotEndpoint(svc))
