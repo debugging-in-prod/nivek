@@ -143,32 +143,44 @@ func GoalEffect(channelTwitchID string, emit bool, warn func(error)) Effect {
 		if !res.Counted || !emit {
 			return nil
 		}
-		payload, err := json.Marshal(NewGoalPayload(res.Goal))
-		if err != nil {
-			return fmt.Errorf("encode goal payload: %w", err)
-		}
-		if _, _, err := tx.Append(GoalMessageID(res.Goal), KindGoal, payload); err != nil {
-			return fmt.Errorf("append goal event: %w", err)
-		}
-		if res.JustUnlocked {
-			top, found, err := gtx.TopContributor(res.Goal.ID)
-			if err != nil {
-				// Display-only: log (via warn) and omit, never roll back.
-				found = false
-				if warn != nil {
-					warn(fmt.Errorf("goal %d top contributor for goal_unlocked: %w", res.Goal.ID, err))
-				}
-			}
-			unlockedPayload, err := json.Marshal(NewGoalUnlockedPayload(res.Goal, top, found))
-			if err != nil {
-				return fmt.Errorf("encode goal_unlocked payload: %w", err)
-			}
-			if _, _, err := tx.Append(GoalUnlockedMessageID(res.Goal), KindGoalUnlocked, unlockedPayload); err != nil {
-				return fmt.Errorf("append goal_unlocked event: %w", err)
-			}
-		}
+		return appendGoalProgress(tx, gtx, res, warn)
+	}
+}
+
+// appendGoalProgress appends the relay events for one counted contribution
+// res: a KindGoal event with the goal's full state and, when res.JustUnlocked,
+// a KindGoalUnlocked event (with the top contributor, read through gtx) right
+// after it. It is shared by GoalEffect (real Bits) and AddToGoal (the
+// broadcaster's manual add), so both produce identical events. A failed
+// top-contributor lookup is passed to warn and omitted; any other error is
+// returned for the caller to roll back.
+func appendGoalProgress(tx EffectTx, gtx bitsgoals.Tx, res bitsgoals.AddResult, warn func(error)) error {
+	payload, err := json.Marshal(NewGoalPayload(res.Goal))
+	if err != nil {
+		return fmt.Errorf("encode goal payload: %w", err)
+	}
+	if _, _, err := tx.Append(GoalMessageID(res.Goal), KindGoal, payload); err != nil {
+		return fmt.Errorf("append goal event: %w", err)
+	}
+	if !res.JustUnlocked {
 		return nil
 	}
+	top, found, err := gtx.TopContributor(res.Goal.ID)
+	if err != nil {
+		// Display-only: log (via warn) and omit, never roll back.
+		found = false
+		if warn != nil {
+			warn(fmt.Errorf("goal %d top contributor for goal_unlocked: %w", res.Goal.ID, err))
+		}
+	}
+	unlockedPayload, err := json.Marshal(NewGoalUnlockedPayload(res.Goal, top, found))
+	if err != nil {
+		return fmt.Errorf("encode goal_unlocked payload: %w", err)
+	}
+	if _, _, err := tx.Append(GoalUnlockedMessageID(res.Goal), KindGoalUnlocked, unlockedPayload); err != nil {
+		return fmt.Errorf("append goal_unlocked event: %w", err)
+	}
+	return nil
 }
 
 // GoalStateFrame is the after-ready frame with g's current state: an ordinary

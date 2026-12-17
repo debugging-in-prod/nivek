@@ -118,6 +118,10 @@ type CoreAPIClient interface {
 	// GoalCancel cancels the channel's active goal; Status "none" when there
 	// is none. Unlocked goals are never touched.
 	GoalCancel(ctx context.Context, channelTwitchID string) (bitsgoals.CancelResponse, error)
+	// GoalAdd counts the broadcaster's manual test add (!goal add <bits>)
+	// toward the active goal. No active goal is Status "none" and a
+	// redelivered message is "duplicate", not errors.
+	GoalAdd(ctx context.Context, req bitsgoals.AddRequest) (bitsgoals.AddResponse, error)
 }
 
 type coreAPIClientImpl struct {
@@ -682,6 +686,18 @@ func (c *coreAPIClientImpl) GoalCancel(ctx context.Context, channelTwitchID stri
 	var resp bitsgoals.CancelResponse
 	if err := c.doCtx(ctx, http.MethodPost, PostBotGoalCancel, "", body, &resp); err != nil {
 		return bitsgoals.CancelResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) GoalAdd(ctx context.Context, req bitsgoals.AddRequest) (bitsgoals.AddResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return bitsgoals.AddResponse{}, fmt.Errorf("marshal goal add: %w", err)
+	}
+	var resp bitsgoals.AddResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotGoalAdd, "", body, &resp); err != nil {
+		return bitsgoals.AddResponse{}, err
 	}
 	return resp, nil
 }

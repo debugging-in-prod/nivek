@@ -54,6 +54,11 @@ type Tx interface {
 	GetActive(channelTwitchID string) (goal Goal, found bool, err error)
 	// AddContribution counts c toward goal c.GoalID; see dbTx.AddContribution.
 	AddContribution(c Contribution) (AddResult, error)
+	// CountedGoal returns the channel's goal, in its current state and any
+	// status, that sourceEventID was counted toward; found is false when the
+	// event was never counted toward one of the channel's goals. See
+	// dbTx.CountedGoal.
+	CountedGoal(channelTwitchID, sourceEventID string) (goal Goal, found bool, err error)
 	// TopContributor is the first row of Store.TopContributors, read inside
 	// the transaction (so it sees contributions added in it); found is false
 	// when the goal has no contributions. See dbTx.TopContributor.
@@ -178,6 +183,34 @@ func getActive(ctx context.Context, sess db.Session, channelTwitchID string) (Go
 	return g, true, nil
 }
 
+// CountedGoal looks up the goal a contribution key was counted toward,
+// restricted to the channel's own goals. A contribution row only exists for
+// an event that counted (AddContribution never records one for a non-active
+// goal), so found means "already counted", whatever the goal's status is now.
+// It lets a replay be told apart from "no active goal" after the goal it
+// counted toward unlocked or was cancelled. Read-only; the unique index on
+// source_event_id serves it.
+func (t *dbTx) CountedGoal(channelTwitchID, sourceEventID string) (Goal, bool, error) {
+	q := `SELECT ` + goalColumns + `
+		  FROM nivek.bits_goal
+		 WHERE channel_twitch_id = $1
+		   AND id = (SELECT goal_id
+		               FROM nivek.bits_goal_contribution
+		              WHERE source_event_id = $2)`
+	row, err := t.sess.SQL().QueryRowContext(t.ctx, q, channelTwitchID, sourceEventID)
+	if err != nil {
+		return Goal{}, false, fmt.Errorf("counted bits goal %s/%s: %w", channelTwitchID, sourceEventID, err)
+	}
+	g, err := scanGoal(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Goal{}, false, nil
+		}
+		return Goal{}, false, fmt.Errorf("counted bits goal %s/%s: %w", channelTwitchID, sourceEventID, err)
+	}
+	return g, true, nil
+}
+
 // Cancel is a single conditional UPDATE: it only ever matches the active row,
 // so an unlocked (or already cancelled) goal is never changed. A concurrent
 // contribution holding the goal's row lock makes this wait; if that
@@ -208,7 +241,11 @@ func (s *dbStore) Cancel(ctx context.Context, channelTwitchID string) (Goal, err
 // order is fully deterministic. Tied chatters get consecutive places. The
 // login shown is the chatter's most recent one; the pooled anonymous row
 // (AnonymousChatterID) comes back with Anonymous set and no login, so callers
-// label it with Contributor.DisplayName. Read-only; the
+// label it with Contributor.DisplayName. Manual adds (ManualChatterID, the
+// broadcaster's "!goal add" test Bits, see manual.go) are left out entirely:
+// they count toward the goal's current but are nobody's contribution, so they
+// never reach the !goal "Top:" list, the dashboard or goal_unlocked's
+// top_contributor. Read-only; the
 // bits_goal_contribution_goal_idx index serves the filter.
 func (s *dbStore) TopContributors(ctx context.Context, goalID int64, limit int) ([]Contributor, error) {
 	return topContributors(ctx, s.sess, goalID, limit)
@@ -261,11 +298,11 @@ func topContributors(ctx context.Context, sess db.Session, goalID int64, limit i
 		       (array_agg(chatter_login ORDER BY created_at DESC, id DESC))[1],
 		       SUM(bits)::BIGINT
 		  FROM nivek.bits_goal_contribution
-		 WHERE goal_id = $1
+		 WHERE goal_id = $1 AND chatter_twitch_id <> $3
 		 GROUP BY chatter_twitch_id
 		 ORDER BY SUM(bits) DESC, MIN(created_at) ASC, chatter_twitch_id ASC
 		 LIMIT $2`
-	rows, err := sess.SQL().QueryContext(ctx, q, goalID, limit)
+	rows, err := sess.SQL().QueryContext(ctx, q, goalID, limit, ManualChatterID)
 	if err != nil {
 		return nil, fmt.Errorf("top bits goal contributors %d: %w", goalID, err)
 	}

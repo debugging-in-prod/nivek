@@ -100,6 +100,9 @@ type fakeGoalRelay struct {
 	appendErr error
 	emits     []bool
 	seq       int64
+	// adds and seen record AddToGoal calls and counted message ids.
+	adds []bitsgoals.AddRequest
+	seen map[string]bool
 }
 
 func (f *fakeGoalRelay) HasActiveDevice(string) (bool, error) {
@@ -133,6 +136,56 @@ func (f *fakeGoalRelay) ChangeGoal(ctx context.Context, _ string, emit bool, cha
 	res.Event = overlayrelay.Event{UserId: 7, Seq: f.seq, TwitchMessageId: overlayrelay.GoalChangeMessageID(g),
 		Kind: overlayrelay.KindGoal, Payload: payload}
 	res.Appended = true
+	return res, nil
+}
+
+// AddToGoal models overlayrelay's AddToGoal on store's active goal: no active
+// goal is ErrNoActiveGoal, a repeated message id is not counted, and a counted
+// add "appends" a goal event (plus goal_unlocked for the add that reaches the
+// target) when emit is true. The unlocked goal stops being active, so later
+// adds see no active goal.
+func (f *fakeGoalRelay) AddToGoal(_ context.Context, req bitsgoals.AddRequest, emit bool, _ func(error)) (overlayrelay.GoalAddResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.emits = append(f.emits, emit)
+	f.adds = append(f.adds, req)
+	s := f.store
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f.seen == nil {
+		f.seen = map[string]bool{}
+	}
+	// A counted message is a replay whatever the goal's status is now
+	// (bitsgoals.AddManual's Tx.CountedGoal check).
+	if f.seen[req.MessageID] {
+		return overlayrelay.GoalAddResult{Result: bitsgoals.AddResult{Goal: s.active}}, nil
+	}
+	if !s.activeFound {
+		return overlayrelay.GoalAddResult{}, fmt.Errorf("manual add: %w", bitsgoals.ErrNoActiveGoal)
+	}
+	f.seen[req.MessageID] = true
+	g := s.active
+	g.Current += req.Bits
+	res := overlayrelay.GoalAddResult{Result: bitsgoals.AddResult{Goal: g, Counted: true}}
+	if g.Current >= g.Target {
+		g.Status = bitsgoals.StatusUnlocked
+		res.Result.Goal, res.Result.JustUnlocked = g, true
+		s.activeFound = false
+	}
+	s.active = g
+	if !emit {
+		return res, nil
+	}
+	payload, _ := json.Marshal(overlayrelay.NewGoalPayload(g))
+	f.seq++
+	res.Events = append(res.Events, overlayrelay.Event{UserId: 7, Seq: f.seq, TwitchMessageId: overlayrelay.GoalMessageID(g),
+		Kind: overlayrelay.KindGoal, Payload: payload})
+	if res.Result.JustUnlocked {
+		up, _ := json.Marshal(overlayrelay.NewGoalUnlockedPayload(g, bitsgoals.Contributor{}, false))
+		f.seq++
+		res.Events = append(res.Events, overlayrelay.Event{UserId: 7, Seq: f.seq, TwitchMessageId: overlayrelay.GoalUnlockedMessageID(g),
+			Kind: overlayrelay.KindGoalUnlocked, Payload: up})
+	}
 	return res, nil
 }
 

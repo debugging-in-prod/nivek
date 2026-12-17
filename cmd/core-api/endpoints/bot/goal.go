@@ -78,6 +78,41 @@ func postGoalCreateHandler(goals *overlayrelay.GoalManager, logger logrus.FieldL
 	}
 }
 
+// NewPostGoalAddEndpoint counts the broadcaster's manual test add for !goal
+// add <bits> (overlayrelay.GoalManager.Add): the same contribution path and
+// overlay "goal" / "goal_unlocked" events as real Bits, never listed as a top
+// contributor. No active goal is 200 with status "none"; a redelivered chat
+// message is 200 with status "duplicate". Only the bot calls this, and it
+// allows the broadcaster only.
+func NewPostGoalAddEndpoint(nivekSvc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
+	return postGoalAddHandler(overlayrelay.NewGoalManagerFor(nivekSvc, relay, registry, ingestLocks), nivekSvc.Logger())
+}
+
+func postGoalAddHandler(goals *overlayrelay.GoalManager, logger logrus.FieldLogger) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		var req bitsgoals.AddRequest
+		if err := c.Bind(&req); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "decode body"})
+		}
+
+		// Tied to the request: if the bot hangs up, the add either commits (a
+		// retry with the same message id is then "duplicate") or rolls back.
+		ctx, cancel := context.WithTimeout(c.Request().Context(), goalRequestTimeout)
+		defer cancel()
+
+		out, err := goals.Add(ctx, req)
+		switch {
+		case err == nil:
+			return c.JSON(http.StatusOK, out)
+		case errors.Is(err, bitsgoals.ErrInvalid):
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
+		default:
+			logger.Errorf("[BitsGoal] manual add %s: %v", req.ChannelTwitchID, err)
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "goal add failed"})
+		}
+	}
+}
+
 // NewPostGoalCancelEndpoint cancels the channel's active goal for !goal
 // cancel. No active goal is 200 with status "none". A cancelled goal is
 // relayed to the overlay as a "goal" frame with status "cancelled"

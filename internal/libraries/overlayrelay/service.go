@@ -55,6 +55,11 @@ type Service interface {
 	// state in the same transaction. An append failure never fails the change.
 	// See ChangeGoal on service for the full contract.
 	ChangeGoal(ctx context.Context, channelTwitchID string, emit bool, change GoalChange) (GoalChangeResult, error)
+	// AddToGoal counts the broadcaster's manual "!goal add" toward the active
+	// goal through the same contribution path as real Bits and, when emit is
+	// true, appends the same goal / goal_unlocked events in the same
+	// transaction. See AddToGoal on service for the full contract.
+	AddToGoal(ctx context.Context, req bitsgoals.AddRequest, emit bool, warn func(error)) (GoalAddResult, error)
 
 	CreateDevice(userID int, label string) (string, Device, error)
 	AuthenticateDevice(token string) (*Device, error)

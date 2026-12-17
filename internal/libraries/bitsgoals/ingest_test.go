@@ -14,6 +14,17 @@ type fakeTx struct {
 	addResult AddResult
 	gets      int
 	adds      []Contribution
+	// counted, countedFound and countedErr are CountedGoal's canned answer;
+	// countedKeys records the keys it was asked about.
+	counted      Goal
+	countedFound bool
+	countedErr   error
+	countedKeys  []string
+}
+
+func (f *fakeTx) CountedGoal(_, sourceEventID string) (Goal, bool, error) {
+	f.countedKeys = append(f.countedKeys, sourceEventID)
+	return f.counted, f.countedFound, f.countedErr
 }
 
 func (f *fakeTx) GetActive(string) (Goal, bool, error) {

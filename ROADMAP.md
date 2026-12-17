@@ -115,6 +115,24 @@ purchase in the channel adds to it, and the goal unlocks once at the target.
   and a failed append or push never fails the command. See
   [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#goal-frames-on-goal-create-and-cancel).
   No SQL, no bot change; core-api deploy only.
+- `!goal add <bits>` (broadcaster only; mods and viewers get no reply) adds
+  test Bits to the active goal without real Bits or EventSub, so the
+  broadcaster can test progress and the unlock on stream. Bits are plain
+  digits 1..1,000,000,000 (`bitsgoals.MaxManualAdd`, equal to the largest goal
+  target, so one add can finish any goal); anything else gets one usage line.
+  Replies once: `Test add +100: Chaos Mode 350/500 Bits (70%).`,
+  `Test add +300: Chaos Mode unlocked (550/500 Bits)!`, or the usual
+  `No Bits goal is active...`. core-api `POST /bot/goal/add` →
+  `GoalManager.Add` → `overlayrelay.Service.AddToGoal`: the same
+  `AddContribution` (row lock, unlock once) and the same `goal` /
+  `goal_unlocked` frames as real Bits, under the ingest lock. **Decision: no
+  schema change.** The add is a contribution row under the reserved chatter id
+  `manual` with key `manual:<chat message id>` (idempotent per message) and
+  `source` `cheer` (the CHECK only allows real sources); `TopContributors`
+  excludes `manual`, so a test add never shows in "Top:", the dashboard, or
+  the unlock thank-you, while contribution rows still sum to `current`. No
+  SQL; core-api deploy plus a bot restart. See
+  [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#broadcaster-test-adds-goal-add).
 - Anonymous contributions are labelled: `bitsgoals.Contributor` has an
   `anonymous` flag and `DisplayName()` (`Anonymous`), never a login.
 - Rollout: [docs/deploy-runbook.md](docs/deploy-runbook.md#b3-goal-chat-command)
