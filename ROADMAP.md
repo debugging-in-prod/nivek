@@ -48,8 +48,10 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   (pays 2x gross) or a number 0-36 (straight, pays 36x gross); 0 is green and
   loses every outside bet. `<amount>` is 1 up to the balance. `!roulette <bet>
   <amount>` also works when the first reading is invalid; with two numbers
-  the first is the amount. One chat line per spin (pocket and win/loss, or
-  "you only have N"), a usage line for bad input, silent on errors; default
+  the first is the amount. Chat matches `!slots`: a win gets one line
+  (pocket and the gross payout credited, `+N`), a spin the chatter can't
+  afford gets "you only have N" / the `!refill` hint, bad input gets a usage
+  line, and losses, a disabled channel and errors are silent; default
   cooldowns like `!slots`, never retried. Ledger reasons `roulette_bet` /
   `roulette_win`, no schema change. Relayed as the `roulette` overlay kind
   ([contract](docs/OVERLAY_RELAY.md#roulette)). Seed row:

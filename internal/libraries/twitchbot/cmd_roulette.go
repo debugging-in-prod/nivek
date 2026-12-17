@@ -71,11 +71,13 @@ func parseRouletteAmount(s string) (int64, bool) {
 // against the balance, moves the currency and relays the spin to the
 // broadcaster's overlay.
 //
-// At most one chat line per invocation: the pocket and the result (win or
-// loss), a "can't afford it" line, or a usage line for bad input (which never
-// reaches core-api, so it cannot debit). A disabled channel and any error are
-// silent. Dispatch, and therefore the central cooldown gate (commandAllowed),
-// happens in handleWebhookMessage before this runs.
+// Chat output matches !slots: at most one line per invocation. A win gets one
+// line; a spin that could not run because the chatter can't afford it gets one
+// line that says why; bad input gets a usage line and never reaches core-api
+// (so it cannot debit). A loss, a disabled channel and any error are silent
+// (the overlay wheel is the feedback for a loss). Dispatch, and therefore the
+// central cooldown gate (commandAllowed), happens in handleWebhookMessage
+// before this runs.
 //
 // Never retry a spin: a timeout does not mean the spin failed (core-api
 // finishes it even after the bot hangs up), so a retry could debit twice. A
@@ -116,16 +118,18 @@ func (b *Bot) handleRouletteCommand(message *chatMessageEvent) {
 	}
 }
 
-// rouletteReply is the one chat line for a spin result, or "" for silence.
+// rouletteReply is the one chat line for a spin result, or "" for silence. It
+// follows slotsReply: a win shows "+<payout>", the gross amount credited
+// (stake back plus winnings, so +200 on a 100 even-money bet), not net profit;
+// a loss is silent. A roulette bet is always an explicit amount, so a short
+// balance gets slots' custom-bet line, and an empty balance gets slots' refill
+// hint without its "Slots costs N" clause (roulette has no fixed cost).
 func rouletteReply(name string, res slots.RouletteSpinResponse) string {
 	unit := orDefault(res.UnitName, slots.DefaultUnitName)
 	switch res.Status {
 	case slots.RouletteResultWin:
-		return fmt.Sprintf("@%s the ball lands on %d %s. You win %d %s! (balance: %d)",
+		return fmt.Sprintf("@%s hit %d %s! +%d %s paid out (balance: %d)",
 			name, res.Pocket, res.Color, res.Payout, unit, res.NewBalance)
-	case slots.RouletteResultLoss:
-		return fmt.Sprintf("@%s the ball lands on %d %s. You lose %d %s. (balance: %d)",
-			name, res.Pocket, res.Color, res.Bet, unit, res.NewBalance)
 	case slots.StatusInsufficientFunds:
 		if res.NewBalance <= 0 {
 			refill := res.RefillAmount
@@ -136,6 +140,6 @@ func rouletteReply(name string, res slots.RouletteSpinResponse) string {
 		}
 		return fmt.Sprintf("@%s you only have %d %s.", name, res.NewBalance, unit)
 	}
-	// Disabled, or a status this binary doesn't know: silent.
+	// Loss, disabled, or a status this binary doesn't know: silent.
 	return ""
 }
