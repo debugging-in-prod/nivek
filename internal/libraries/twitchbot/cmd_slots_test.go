@@ -407,7 +407,7 @@ func TestSlotsCustomBetWinLine(t *testing.T) {
 	t.Parallel()
 	b, fake, _ := slotsBot(t)
 	fake.spin = slots.SpinResponse{Status: slots.StatusWin, Symbols: []string{"bell", "bell", "bell"}, Bet: 7,
-		Payout: 140, NewBalance: 233, UnitName: "coins", SpinID: "x", DefaultBet: 10, RefillAmount: 100}
+		Payout: 140, NewBalance: 233, UnitName: "coins", SpinID: "x", DefaultBet: 10, RefillAmount: 1000}
 	b.handleWebhookMessage(chatEvent("m1", "42", "alice", "!slots 7", false))
 	if got := onlySay(t, b); got != "@alice hit the jackpot! +140 coins (balance: 233)" {
 		t.Fatalf("win reply = %q", got)

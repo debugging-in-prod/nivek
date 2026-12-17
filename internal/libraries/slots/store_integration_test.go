@@ -284,7 +284,7 @@ func TestIntegrationSlotsConcurrentRefills(t *testing.T) {
 	if counts[StatusRefilled] != 1 || counts[StatusNotEmpty] != workers-1 {
 		t.Fatalf("counts = %v, want exactly one refill", counts)
 	}
-	if sum, rows := ledgerSum(t, sess, ch, "u1"); sum != 100 || rows != 1 || storedBalance(t, sess, ch, "u1") != 100 {
-		t.Fatalf("ledger sum=%d rows=%d, want one +100 row", sum, rows)
+	if sum, rows := ledgerSum(t, sess, ch, "u1"); sum != 1000 || rows != 1 || storedBalance(t, sess, ch, "u1") != 1000 {
+		t.Fatalf("ledger sum=%d rows=%d, want one +1000 row", sum, rows)
 	}
 }
