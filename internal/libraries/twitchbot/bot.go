@@ -189,7 +189,12 @@ type Bot struct {
 	dadMu    sync.Mutex
 	dadUsage map[string]*dadStreamUsage
 
-	autoShout map[string][]string
+	// autoShoutMu guards autoShout, the per-channel auto-shout list (keyed by
+	// lowercased channel login; a present key means the list was loaded for the
+	// current stream). The slices are mutated in place (slices.Delete), so they
+	// are only read or written while holding autoShoutMu and never handed out.
+	autoShoutMu sync.Mutex
+	autoShout   map[string][]string
 
 	// liveMu guards live, the set of channels currently broadcasting (keyed by
 	// lowercased login). Seeded from IsLive at boot and flipped by the
@@ -206,6 +211,10 @@ type Bot struct {
 	// gate (see promo_gate.go). Thread-safe.
 	chatLines *chatLineCounter
 
+	// hangmanMu guards hangmanGames and every *hangman.Game stored in it: a
+	// game is read, guessed on, printed and snapshotted only while holding it.
+	// Replies are sent after it is released.
+	hangmanMu    sync.Mutex
 	hangmanGames map[string]*hangman.Game
 
 	// hangmanSeq numbers hangman state pushes in issue order. hangmanPushMu
@@ -366,7 +375,9 @@ func NewBot(
 }
 
 func (b *Bot) Start(ctx context.Context) error {
+	b.autoShoutMu.Lock()
 	b.autoShout = make(map[string][]string, len(b.config.Channels))
+	b.autoShoutMu.Unlock()
 	for _, channel := range b.config.Channels {
 		b.startTrackedChannel(channel)
 	}

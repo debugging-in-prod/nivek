@@ -57,11 +57,26 @@ func (b *Bot) handleHangmanCommand(message *chatMessageEvent) {
 	channel := message.BroadcasterUserLogin
 	channelId := message.BroadcasterUserId
 
-	// get game record
-	game := b.hangmanGames[channel]
-
 	// get command args
 	fields := hangmanArgFields(message.Message.Text)
+
+	// The game is read and changed under hangmanMu; the replies are collected
+	// and sent after it is released so b.say never runs under the lock.
+	replies := b.playHangman(channel, fields)
+	for _, r := range replies {
+		b.say(channelId, r)
+	}
+}
+
+// playHangman applies one !hangman message to channel's game while holding
+// hangmanMu and returns the replies to send, in order. It never sends chat
+// itself; the state push runs in its own goroutine on a snapshot.
+func (b *Bot) playHangman(channel string, fields []string) []string {
+	b.hangmanMu.Lock()
+	defer b.hangmanMu.Unlock()
+
+	// get game record
+	game := b.hangmanGames[channel]
 
 	// if no args, either new game or checking game state
 	if len(fields) == 0 {
@@ -69,29 +84,27 @@ func (b *Bot) handleHangmanCommand(message *chatMessageEvent) {
 
 			// resume existing game -- print current game state
 			fmt.Printf("[HANGMAN] game found! %+v\n", game)
-			b.say(channelId, hangman.PrintState(game))
-		} else {
-
-			// new game
-			newgame := hangman.StartNewGame()
-			if newgame == nil {
-				b.say(channelId, "whoops! Failed to start new game")
-			} else {
-				b.say(channelId, "New game started!")
-				b.say(channelId, hangman.PrintState(newgame))
-				b.hangmanGames[channel] = newgame
-				go b.pushGameStateToDB(snapshotGame(newgame), channel, b.hangmanSeq.Add(1))
-			}
+			return []string{hangman.PrintState(game)}
 		}
-		return
+
+		// new game
+		newgame := hangman.StartNewGame()
+		if newgame == nil {
+			return []string{"whoops! Failed to start new game"}
+		}
+		if b.hangmanGames == nil {
+			b.hangmanGames = make(map[string]*hangman.Game)
+		}
+		b.hangmanGames[channel] = newgame
+		go b.pushGameStateToDB(snapshotGame(newgame), channel, b.hangmanSeq.Add(1))
+		return []string{"New game started!", hangman.PrintState(newgame)}
 	}
 
 	// handle guess
 
 	// check if game exists or if game has already ended
 	if game == nil || game.GameOver {
-		b.say(channelId, hangmanNoGameMsg)
-		return
+		return []string{hangmanNoGameMsg}
 	}
 
 	guess := fields[0]
@@ -99,21 +112,21 @@ func (b *Bot) handleHangmanCommand(message *chatMessageEvent) {
 	// a word guess of the wrong length can't be right: reject it without
 	// storing, counting, or echoing it
 	if hangman.WrongLength(game, guess) {
-		b.say(channelId, fmt.Sprintf(hangmanWrongLengthMsg, utf8.RuneCountInString(game.Word)))
-		return
+		return []string{fmt.Sprintf(hangmanWrongLengthMsg, utf8.RuneCountInString(game.Word))}
 	}
 
 	// record the guess (repeats are ignored); this also ends the game on a
 	// win or loss
 	isNew := hangman.Guess(game, guess)
 
-	b.say(channelId, hangman.PrintState(game))
+	state := hangman.PrintState(game)
 	fmt.Printf("[HANGMAN] handling guess %s for word %s\n", guess, game.Word)
 
 	// persist the new state, including the final state when the game ends
 	if isNew {
 		go b.pushGameStateToDB(snapshotGame(game), channel, b.hangmanSeq.Add(1))
 	}
+	return []string{state}
 }
 
 // snapshotGame copies game so a background push never reads it while the
