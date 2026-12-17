@@ -41,6 +41,19 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   broadcasters with an active overlay device, because the overlay's EventSub
   subscription delivers them. Rule and details:
   `internal/libraries/slots/channel_points.go`.
+- `!roulette <amount> <bet>` (e.g. `!roulette 100 red`, `!roulette 50 17`):
+  one bet on a European single-zero wheel (0-36), spun server-side
+  (crypto/rand) on the same balances, ledger and settings as `!slots`
+  (follows `slots_enabled`). `<bet>` is `red` / `black` / `even` / `odd`
+  (pays 2x gross) or a number 0-36 (straight, pays 36x gross); 0 is green and
+  loses every outside bet. `<amount>` is 1 up to the balance. `!roulette <bet>
+  <amount>` also works when the first reading is invalid; with two numbers
+  the first is the amount. One chat line per spin (pocket and win/loss, or
+  "you only have N"), a usage line for bad input, silent on errors; default
+  cooldowns like `!slots`, never retried. Ledger reasons `roulette_bet` /
+  `roulette_win`, no schema change. Relayed as the `roulette` overlay kind
+  ([contract](docs/OVERLAY_RELAY.md#roulette)). Seed row:
+  `database/prod-apply-roulette-commands.sql`, after the deploy.
 - Deploy order: [docs/deploy-runbook.md](docs/deploy-runbook.md#feature-rollout-slots--bonus-currency).
 
 **Follow-ups:**

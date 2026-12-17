@@ -121,16 +121,23 @@ func emitSlotsEvent(relay overlayIngester, registry overlayPusher, ingestLocks *
 		logger.Errorf("[Slots] marshal overlay payload for spin %s: %v", res.SpinID, err)
 		return
 	}
-	incoming := overlayrelay.Incoming{
+	relayBotEvent(relay, registry, ingestLocks, logger, "[Slots]", res.SpinID, overlayrelay.Incoming{
 		TwitchMessageID:   overlayrelay.SlotsMessageIDPrefix + res.SpinID,
 		BroadcasterUserID: req.ChannelTwitchID,
 		Kind:              overlayrelay.KindSlots,
 		Payload:           payload,
-	}
+	})
+}
 
+// relayBotEvent is the delivery path shared by the bot-produced overlay
+// events (!slots and !roulette spins): gate on an active overlay device
+// (failing open), then ingest into the durable log and push a new event to a
+// live overlay, holding the shared per-broadcaster ingest lock across both.
+// Best-effort: every error is logged under tag, never returned.
+func relayBotEvent(relay overlayIngester, registry overlayPusher, ingestLocks *overlayrelay.KeyedMutex, logger logrus.FieldLogger, tag, spinID string, incoming overlayrelay.Incoming) {
 	hasDevice, err := relay.HasActiveDevice(incoming.BroadcasterUserID)
 	if err != nil {
-		logger.Warnf("[Slots] active-device check for spin %s failed, emitting anyway: %v", res.SpinID, err)
+		logger.Warnf("%s active-device check for spin %s failed, emitting anyway: %v", tag, spinID, err)
 	} else if !hasDevice {
 		return
 	}
@@ -142,10 +149,10 @@ func emitSlotsEvent(relay overlayIngester, registry overlayPusher, ingestLocks *
 	if err != nil {
 		if errors.Is(err, overlayrelay.ErrUnknownBroadcaster) {
 			// The channel has no local account: nothing to deliver to.
-			logger.Warnf("[Slots] overlay ingest for spin %s: %v", res.SpinID, err)
+			logger.Warnf("%s overlay ingest for spin %s: %v", tag, spinID, err)
 			return
 		}
-		logger.Errorf("[Slots] overlay ingest for spin %s: %v", res.SpinID, err)
+		logger.Errorf("%s overlay ingest for spin %s: %v", tag, spinID, err)
 		return
 	}
 	if isNew {

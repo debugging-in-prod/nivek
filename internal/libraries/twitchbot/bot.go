@@ -54,6 +54,7 @@ var builtinRegistry = map[string]commandHandler{
 	"balance":     (*Bot).handleBalanceCommand,
 	"refill":      (*Bot).handleRefillCommand,
 	"top":         (*Bot).handleTopCommand,
+	"roulette":    (*Bot).handleRouletteCommand,
 	"goal":        (*Bot).handleGoalCommand,
 }
 

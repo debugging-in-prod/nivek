@@ -240,6 +240,18 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 		return
 	}
 
+	// !roulette <amount> <bet> takes arguments. Same shape as !slots:
+	// dispatched up front once its seed row has loaded, through the cooldown
+	// gate, and return so the arguments are never scanned for more triggers.
+	if _, enabled := b.lookupCommand(rouletteTrigger); enabled && isRouletteCommand(msg) {
+		if b.commandAllowed(&messageEvent, rouletteTrigger, b.builtinCooldownSecs(rouletteTrigger)) {
+			log.Printf("[CMD-RECV] [%s] %s: %q", channel, chatter, msg)
+			messageEvent.matchedTrigger = rouletteTrigger
+			b.handleRouletteCommand(&messageEvent)
+		}
+		return
+	}
+
 	// Check for commands. Every builtin and custom dispatch below goes through
 	// commandAllowed (cooldown.go) -- keep it that way for new dispatch paths.
 	caretChecked := false

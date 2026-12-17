@@ -38,6 +38,9 @@ const (
 	// KindSlots is a !slots spin result. Produced by core-api's bot spin
 	// endpoint (POST /bot/slots/spin), not by Twitch EventSub.
 	KindSlots Kind = "slots"
+	// KindRoulette is a !roulette spin result. Produced by core-api's bot
+	// roulette endpoint (POST /bot/roulette/spin), not by Twitch EventSub.
+	KindRoulette Kind = "roulette"
 	// KindGoal carries a group Bits goal's full state (GoalPayload). Produced
 	// in the same transaction as the Bits event (cheer, power_up, extension)
 	// that counted toward the goal, in the same transaction as a !goal create
@@ -234,6 +237,39 @@ type SlotsPayload struct {
 // ("slots:<spin_id>"), so the existing (user_id, twitch_message_id) unique
 // constraint makes the ingest idempotent per spin.
 const SlotsMessageIDPrefix = "slots:"
+
+// RoulettePayload is a !roulette spin the overlay animates. The pocket is
+// already decided and the bet already settled server-side; the overlay only
+// shows it. This is a contract with the overlay client: keep the field names
+// and types stable.
+//
+// User is the chatter's display name (falling back to the login). BetType is
+// "straight", "red", "black", "even" or "odd"; BetValue is "0".."36" for a
+// straight bet and equal to BetType otherwise. Pocket is 0..36 and Color is
+// "green" (0), "red" or "black". Result is "win" or "loss". Payout is the
+// gross amount credited on a win (36x the bet for straight, 2x for the
+// others; 0 on a loss); the bet was debited first. CreatedAt is RFC 3339 in
+// UTC.
+type RoulettePayload struct {
+	SpinID     string `json:"spin_id"`
+	User       string `json:"user"`
+	BetType    string `json:"bet_type"`
+	BetValue   string `json:"bet_value"`
+	Pocket     int    `json:"pocket"`
+	Color      string `json:"color"`
+	Result     string `json:"result"`
+	Bet        int64  `json:"bet"`
+	Payout     int64  `json:"payout"`
+	NewBalance int64  `json:"new_balance"`
+	UnitName   string `json:"unit_name"`
+	CreatedAt  string `json:"created_at"`
+}
+
+// RouletteMessageIDPrefix namespaces a roulette spin's id in
+// overlay_event.twitch_message_id ("roulette:<spin_id>"), so the
+// (user_id, twitch_message_id) unique constraint makes the ingest idempotent
+// per spin.
+const RouletteMessageIDPrefix = "roulette:"
 
 // Wire protocol, overlay <-> relay.
 
