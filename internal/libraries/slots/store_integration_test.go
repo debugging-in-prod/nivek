@@ -236,16 +236,16 @@ func TestIntegrationSlotsCustomBetAndRefill(t *testing.T) {
 	if lose, err := svc.Spin(ctx, ch, "u1", "alice", "", 233); err != nil || lose.NewBalance != 0 {
 		t.Fatalf("all-in loss = %+v, %v", lose, err)
 	}
-	if r, err := svc.Refill(ctx, ch, "u1", "alice"); err != nil || r.Status != StatusRefilled || r.Balance != 100 {
+	if r, err := svc.Refill(ctx, ch, "u1", "alice"); err != nil || r.Status != StatusRefilled || r.Balance != 1000 {
 		t.Fatalf("refill at 0 = %+v, %v", r, err)
 	}
-	if sum, _ := ledgerSum(t, sess, ch, "u1"); sum != 100 || storedBalance(t, sess, ch, "u1") != 100 {
-		t.Fatalf("ledger sum %d after refill, want 100", sum)
+	if sum, _ := ledgerSum(t, sess, ch, "u1"); sum != 1000 || storedBalance(t, sess, ch, "u1") != 1000 {
+		t.Fatalf("ledger sum %d after refill, want 1000", sum)
 	}
 
-	// First-ever !refill (no row) creates the row at 100 with the refill
+	// First-ever !refill (no row) creates the row at 1000 with the refill
 	// reason, never the start grant.
-	if r, err := svc.Refill(ctx, ch, "u2", "bob"); err != nil || r.Status != StatusRefilled || r.Balance != 100 {
+	if r, err := svc.Refill(ctx, ch, "u2", "bob"); err != nil || r.Status != StatusRefilled || r.Balance != 1000 {
 		t.Fatalf("first refill = %+v, %v", r, err)
 	}
 	row, err := sess.SQL().QueryRowContext(ctx, `SELECT string_agg(reason, ',') FROM nivek.channel_currency_ledger WHERE channel_twitch_id = $1 AND chatter_twitch_id = 'u2'`, ch)

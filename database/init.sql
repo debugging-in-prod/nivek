@@ -123,12 +123,13 @@ INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, 
     ('!balance', 'builtin', 'balance', 'everyone', 10, 'Shows how much of this channel''s bonus currency you have. Your first !balance or !slots gives you the starting amount.')
 ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
 
--- !refill: grants 100 of the channel's currency only at a balance of exactly
+-- !refill: grants 1000 of the channel's currency only at a balance of exactly
 -- 0. Same fresh-database-only reasoning as above; production gets the row from
 -- database/prod-apply-slots-refill.sql, applied only after the new binary is
--- deployed and the bot restarted.
+-- deployed and the bot restarted. The 100 -> 1000 description change reached
+-- production through database/prod-apply-refill-1000.sql.
 INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, description) VALUES
-    ('!refill', 'builtin', 'refill', 'everyone', 10, 'Out of this channel''s bonus currency? !refill gives you 100 more, but only when your balance is exactly 0. Balances are per channel.')
+    ('!refill', 'builtin', 'refill', 'everyone', 10, 'Out of this channel''s bonus currency? !refill gives you 1000 more, but only when your balance is exactly 0. Balances are per channel.')
 ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
 
 -- !top: one chat line with the channel's top 5 balances. Same

@@ -185,6 +185,23 @@ unconstrained `reason` column). One seed row, applied in this order:
    loads it. Before applying, check that no channel has a custom `!refill`
    (the query is in the file header).
 
+### Follow-up: `!refill` grants 1000
+
+The refill amount is the Go constant `slots.DefaultRefill` (100 -> 1000), not a
+`channel_currency_settings` column, so no balance, ledger or settings row
+changes and there is no schema change. `!refill` still only works at a balance
+of exactly 0. The only stored text with the old amount is the global `!refill`
+command description, fixed by `database/prod-apply-refill-1000.sql` (an
+idempotent `UPDATE` guarded on the old text). Apply in this order:
+
+1. Merge/deploy the PR. Restart core-api (wait for healthy), then restart
+   twitch-bot and confirm a clean boot in `journalctl -u twitch-bot`. From here
+   `!refill` grants 1000 and the "out of coins" reply says 1000.
+2. Only after step 1 is verified, apply `database/prod-apply-refill-1000.sql`
+   with steps 1–5 above (back up, apply, restart core-api, restart the bot) so
+   the dashboard description says 1000. Skipping it is harmless apart from the
+   stale "100 more" text.
+
 ### Follow-up: `!top` leaderboard
 
 One additive index on `channel_currency_balance` and one seed row, both in

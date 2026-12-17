@@ -22,7 +22,11 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   as the `slots` event kind (payload contract in
   [docs/OVERLAY_RELAY.md](docs/OVERLAY_RELAY.md#slots)).
 - `!balance`: replies with the chatter's balance.
-- `!refill`: grants 100 only when the chatter's balance is exactly 0.
+- `!refill`: grants 1000 (`slots.DefaultRefill`, hardcoded, not a channel
+  setting) only when the chatter's balance is exactly 0, so a refill never
+  leaves a balance above 1000. Start balance, bet, odds and payout are
+  unchanged. Was 100; the command description in prod is updated by
+  `database/prod-apply-refill-1000.sql` (no schema change).
 - `!top`: one line with the channel's top 5 balances above 0
   (`Top coins: 1. alice 540, 2. bob 300, ...`); ties keep a stable order
   (the balance that changed least recently first, then chatter id). Read-only.

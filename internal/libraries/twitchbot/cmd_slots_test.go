@@ -84,7 +84,7 @@ func slotsBot(t *testing.T) (*Bot, *fakeSlotsAPI, *fakeClock) {
 
 func insufficient(balance, bet int64) slots.SpinResponse {
 	return slots.SpinResponse{Status: slots.StatusInsufficientFunds, Symbols: []string{}, Bet: bet,
-		NewBalance: balance, UnitName: "coins", DefaultBet: 10, RefillAmount: 100}
+		NewBalance: balance, UnitName: "coins", DefaultBet: 10, RefillAmount: 1000}
 }
 
 func winResponse() slots.SpinResponse {
@@ -463,9 +463,9 @@ func TestSlotsCantSpinReplies(t *testing.T) {
 		want string
 	}{
 		{"out of coins, plain", "!slots", insufficient(0, 10),
-			"@alice you're out of coins! Slots costs 10 coins. Type !refill to get 100 more."},
+			"@alice you're out of coins! Slots costs 10 coins. Type !refill to get 1000 more."},
 		{"out of coins, custom bet", "!slots 5", insufficient(0, 5),
-			"@alice you're out of coins! Slots costs 10 coins. Type !refill to get 100 more."},
+			"@alice you're out of coins! Slots costs 10 coins. Type !refill to get 1000 more."},
 		{"custom bet over balance", "!slots 50", insufficient(30, 50),
 			"@alice you only have 30 coins."},
 		{"explicit default bet with 1..9 is bet > balance", "!slots 10", insufficient(9, 10),
@@ -475,10 +475,10 @@ func TestSlotsCantSpinReplies(t *testing.T) {
 		{"plain with 1", "!slots", insufficient(1, 10),
 			"@alice you only have 1 coins. Type !slots 1 to bet them all."},
 		{"channel settings and unit", "!slots", slots.SpinResponse{Status: slots.StatusInsufficientFunds, NewBalance: 0,
-			UnitName: "beans", Bet: 25, DefaultBet: 25, RefillAmount: 100},
-			"@alice you're out of beans! Slots costs 25 beans. Type !refill to get 100 more."},
+			UnitName: "beans", Bet: 25, DefaultBet: 25, RefillAmount: 1000},
+			"@alice you're out of beans! Slots costs 25 beans. Type !refill to get 1000 more."},
 		{"older core-api without settings fields", "!slots", slots.SpinResponse{Status: slots.StatusInsufficientFunds, NewBalance: 0, Bet: 10},
-			"@alice you're out of coins! Slots costs 10 coins. Type !refill to get 100 more."},
+			"@alice you're out of coins! Slots costs 10 coins. Type !refill to get 1000 more."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -504,16 +504,16 @@ func TestRefillReplies(t *testing.T) {
 		err  error
 		want string // "" = silent
 	}{
-		{"refilled", slots.RefillResponse{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "coins"},
-			nil, "@alice you got 100 coins. Balance: 100"},
-		{"refilled custom unit", slots.RefillResponse{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "beans"},
-			nil, "@alice you got 100 beans. Balance: 100"},
+		{"refilled", slots.RefillResponse{Status: slots.StatusRefilled, Balance: 1000, Amount: 1000, UnitName: "coins"},
+			nil, "@alice you got 1000 coins. Balance: 1000"},
+		{"refilled custom unit", slots.RefillResponse{Status: slots.StatusRefilled, Balance: 1000, Amount: 1000, UnitName: "beans"},
+			nil, "@alice you got 1000 beans. Balance: 1000"},
 		{"not at zero", slots.RefillResponse{Status: slots.StatusNotEmpty, Balance: 37, UnitName: "coins"},
 			nil, "@alice !refill only works when you have 0 coins. You have 37."},
 		{"disabled", slots.RefillResponse{Status: slots.StatusDisabled, UnitName: "coins"}, nil, ""},
 		{"unknown status", slots.RefillResponse{Status: "huh"}, nil, ""},
 		{"api error", slots.RefillResponse{}, errors.New("core-api down"), ""},
-		{"api error with result", slots.RefillResponse{Status: slots.StatusRefilled, Balance: 100, Amount: 100}, context.DeadlineExceeded, ""},
+		{"api error with result", slots.RefillResponse{Status: slots.StatusRefilled, Balance: 1000, Amount: 1000}, context.DeadlineExceeded, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -562,7 +562,7 @@ func TestRefillCooldown(t *testing.T) {
 func TestRefillIgnoresSelfAndNoReplyLogins(t *testing.T) {
 	t.Parallel()
 	b, fake, _ := slotsBot(t)
-	fake.refill = slots.RefillResponse{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "coins"}
+	fake.refill = slots.RefillResponse{Status: slots.StatusRefilled, Balance: 1000, Amount: 1000, UnitName: "coins"}
 	b.handleWebhookMessage(chatEvent("m1", "1", "peanutbudderbot", "!refill", false))
 	b.handleWebhookMessage(chatEvent("m2", "88", "nightbot", "!refill", false))
 	b.handleWebhookMessage(chatEvent("m3", "88", "nightbot", "!slots 5", false))
