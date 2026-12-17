@@ -136,7 +136,7 @@ func TestRouletteSendsRequestAndRepliesOnce(t *testing.T) {
 	fake.resp = rouletteWin()
 
 	b.handleWebhookMessage(chatEvent("m1", "42", "alice", "!roulette 100 17", false))
-	if got := onlySay(t, b); got != "@alice the ball lands on 17 black. You win 3600 coins! (balance: 4500)" {
+	if got := onlySay(t, b); got != "@alice hit 17 black! +3600 coins paid out (balance: 4500)" {
 		t.Fatalf("win reply = %q", got)
 	}
 	want := slots.RouletteSpinRequest{ChannelTwitchID: "9", ChannelLogin: "somechannel", ChatterTwitchID: "42",
@@ -156,7 +156,12 @@ func TestRouletteReplies(t *testing.T) {
 		resp slots.RouletteSpinResponse
 		want string
 	}{
-		{"loss on zero", rouletteLoss(), "@alice the ball lands on 0 green. You lose 100 coins. (balance: 900)"},
+		// Payout is the gross amount credited (stake back + winnings).
+		{"even-money win", slots.RouletteSpinResponse{Status: slots.RouletteResultWin, BetType: "red", BetValue: "red",
+			Pocket: 1, Color: "red", Bet: 100, Payout: 200, NewBalance: 1100, UnitName: "coins"},
+			"@alice hit 1 red! +200 coins paid out (balance: 1100)"},
+		{"win old core-api", slots.RouletteSpinResponse{Status: slots.RouletteResultWin, Pocket: 1, Color: "red", Bet: 100, Payout: 200, NewBalance: 1100},
+			"@alice hit 1 red! +200 coins paid out (balance: 1100)"},
 		{"insufficient", slots.RouletteSpinResponse{Status: slots.StatusInsufficientFunds, Bet: 100, NewBalance: 40, UnitName: "coins"},
 			"@alice you only have 40 coins."},
 		{"broke", slots.RouletteSpinResponse{Status: slots.StatusInsufficientFunds, Bet: 100, NewBalance: 0, UnitName: "coins", RefillAmount: 1000},
@@ -182,6 +187,7 @@ func TestRouletteSilentOutcomes(t *testing.T) {
 		resp slots.RouletteSpinResponse
 		err  error
 	}{
+		"loss":           {rouletteLoss(), nil},
 		"disabled":       {slots.RouletteSpinResponse{Status: slots.StatusDisabled}, nil},
 		"unknown status": {slots.RouletteSpinResponse{Status: "jackpot?"}, nil},
 		"api error":      {rouletteWin(), errors.New("core-api: status 500")},
@@ -200,6 +206,30 @@ func TestRouletteSilentOutcomes(t *testing.T) {
 				t.Fatalf("spin calls = %d, want exactly 1 (never retry)", fake.calls())
 			}
 		})
+	}
+}
+
+// A losing spin posts nothing at all (like !slots; the overlay shows it): the
+// bot's send queue stays empty for every kind of losing bet, and the spin
+// still ran exactly once.
+func TestRouletteLossSendsNothing(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"!roulette 100 red", "!roulette 100 black", "!roulette 100 even", "!roulette 100 odd", "!roulette 100 17", "!roulette red 100"} {
+		t.Run(text, func(t *testing.T) {
+			t.Parallel()
+			b, fake, _ := rouletteBot(t)
+			fake.resp = rouletteLoss()
+			b.handleWebhookMessage(chatEvent("m1", "42", "alice", text, false))
+			if got := drainSays(b); len(got) != 0 {
+				t.Fatalf("losing spin sent %d chat message(s): %q; want none", len(got), got)
+			}
+			if fake.calls() != 1 {
+				t.Fatalf("spin calls = %d, want 1", fake.calls())
+			}
+		})
+	}
+	if got := rouletteReply("alice", rouletteLoss()); got != "" {
+		t.Fatalf("rouletteReply(loss) = %q, want silence", got)
 	}
 }
 
@@ -237,7 +267,7 @@ func TestRouletteMidMessageIsUsageOnly(t *testing.T) {
 func TestRouletteCooldownGate(t *testing.T) {
 	t.Parallel()
 	b, fake, clk := rouletteBot(t)
-	fake.resp = rouletteLoss()
+	fake.resp = rouletteWin()
 
 	b.handleWebhookMessage(chatEvent("m1", "42", "alice", "!roulette 100 red", false))
 	b.handleWebhookMessage(chatEvent("m2", "42", "alice", "!roulette 100 red", false))
@@ -286,7 +316,7 @@ func TestRouletteInactiveWithoutSeedRow(t *testing.T) {
 func TestRouletteRepliesAreSanitised(t *testing.T) {
 	t.Parallel()
 	b, fake, _ := rouletteBot(t)
-	fake.resp = rouletteLoss()
+	fake.resp = rouletteWin()
 	fake.resp.UnitName = "/ban x\n" + strings.Repeat("y", 600)
 	b.handleWebhookMessage(chatEvent("m1", "42", "alice", "!roulette 100 red", false))
 	got := onlySay(t, b)

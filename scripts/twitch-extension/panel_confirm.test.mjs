@@ -43,7 +43,7 @@ class El {
 
 const flush = () => new Promise((r) => setImmediate(r));
 
-async function loadPanel(products) {
+async function loadPanel(products, { throwOnce = false } = {}) {
   const productsEl = new El("div");
   const statusEl = new El("p");
   const calls = [];
@@ -52,13 +52,20 @@ async function loadPanel(products) {
     onAuthorized(fn) { handlers.auth = fn; },
     bits: {
       getProducts: () => Promise.resolve(products),
-      useBits: (sku) => calls.push(sku),
+      useBits: (sku) => {
+        calls.push(sku);
+        // Simulate Twitch's useBits throwing synchronously on the first call.
+        if (throwOnce) {
+          throwOnce = false;
+          throw new Error("useBits exploded");
+        }
+      },
       onTransactionComplete(fn) { handlers.complete = fn; },
       onTransactionCancelled(fn) { handlers.cancelled = fn; },
     },
   };
   const ctx = {
-    window: { Twitch: { ext: twitch }, console },
+    window: { Twitch: { ext: twitch }, console: { error() {} } },
     document: {
       getElementById: (id) => ({ products: productsEl, status: statusEl })[id],
       createElement: (t) => new El(t),
@@ -139,4 +146,29 @@ test("non-blackout double click only calls useBits once", async () => {
   b.disabled = false; // simulate a click racing the disable
   b.click();
   assert.deepEqual(p.calls, ["confetti"]);
+});
+
+const allEnabled = (p) => p.productsEl.querySelectorAll("button.product").every((b) => !b.disabled);
+
+test("useBits throwing on a normal SKU resets pending and re-enables buttons", async () => {
+  const p = await loadPanel(PRODUCTS, { throwOnce: true });
+  p.button("confetti").click();
+  assert.deepEqual(p.calls, ["confetti"]);
+  assert.ok(allEnabled(p));
+  assert.match(p.statusEl.textContent, /Could not start the Bits transaction/);
+  p.button("confetti").click(); // not stuck: a later click calls useBits again
+  assert.deepEqual(p.calls, ["confetti", "confetti"]);
+});
+
+test("useBits throwing on blackout Confirm resets pending and re-enables buttons", async () => {
+  const p = await loadPanel(PRODUCTS, { throwOnce: true });
+  p.button("stream_blackout").click();
+  p.productsEl.querySelector(".confirm-yes").click();
+  assert.deepEqual(p.calls, ["stream_blackout"]);
+  assert.equal(p.productsEl.querySelector(".confirm"), null);
+  assert.ok(allEnabled(p));
+  assert.match(p.statusEl.textContent, /Could not start the Bits transaction/);
+  p.button("stream_blackout").click(); // confirm reopens
+  p.productsEl.querySelector(".confirm-yes").click();
+  assert.deepEqual(p.calls, ["stream_blackout", "stream_blackout"]);
 });

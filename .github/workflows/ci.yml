@@ -50,6 +50,19 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # Twitch Extension panel (twitch-extension/panel.js): dependency-free unit
+  # tests on node's built-in runner.
+  extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Panel tests
+        run: node --test scripts/twitch-extension/panel_confirm.test.mjs
+
   # Incident #172: prod-apply SQL is hand-run against prod. Prove every schema
   # file applies cleanly on a fresh database built from init.sql, and that each
   # prod-apply file is idempotent (applied twice). Then run the integration

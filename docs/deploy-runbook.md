@@ -229,6 +229,11 @@ unconstrained `reason` column). One seed row, applied in this order:
    `database/prod-apply-roulette-commands.sql` (the `!roulette` seed row), then
    restart core-api and the bot so the bot loads it. Before applying, check
    that no channel has a custom `!roulette` (the query is in the file header).
+   Then, still before applying, take a `pg_dump` backup as in
+   [section 1, "Back up the database (always)"](#1-back-up-the-database-always).
+   Apply the file with `psql -v ON_ERROR_STOP=1` exactly as in
+   [section 2, "Apply the SQL"](#2-apply-the-sql), so a failure stops at the
+   first error instead of half-applying the file.
 3. The overlay wheel ships in a separate overlay PR; until then `roulette`
    events are logged as an unknown kind and the cursor still advances.
 
