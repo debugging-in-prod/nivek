@@ -123,7 +123,16 @@
     if (pending) return;
     pending = true;
     setButtonsDisabled(true);
-    twitch.bits.useBits(sku);
+    try {
+      twitch.bits.useBits(sku);
+    } catch (err) {
+      // No complete/cancel callback will follow a synchronous throw, so undo
+      // the pending state here or every button stays stuck.
+      pending = false;
+      setButtonsDisabled(false);
+      setStatus("Could not start the Bits transaction. Try again.");
+      if (window.console) console.error("useBits failed", err);
+    }
   }
 
   // Inline confirm for stream_blackout, shown under the product list. Product
