@@ -1,5 +1,5 @@
 /*
- * Twitch Extension panel: a viewer clicks a product, spends Bits, and the signed
+ * Twitch Extension panel: a viewer clicks a product, uses Bits, and the signed
  * receipt is posted to the nivek backend (the EBS), which verifies it and feeds
  * the interaction into the overlay relay. See cmd/core-api/endpoints/overlay/
  * extension.go.
@@ -11,6 +11,13 @@
  *   - Twitch.ext.bits.onTransactionComplete gives the signed transactionReceipt
  *     JWT (proof of purchase + product SKU). We post it in the body.
  *
+ * stream_blackout (the premium "end the stream" product) gets an inline
+ * Confirm / Cancel step before useBits: it can't be undone once it fires.
+ * Every other SKU calls useBits straight away, as before.
+ *
+ * Extension copy must follow Twitch's Bits wording rules: say "use Bits",
+ * never buy / spend / purchase / donate / cheering.
+ *
  * NOTE: the backend host below must be added to the extension's "Allowlist for
  * URL Fetching Domains" in the developer console, or Twitch's CSP blocks fetch.
  */
@@ -19,9 +26,18 @@
 
   var EBS_URL = "https://peanutbudderbot.com/api/overlay/extension";
 
+  // SKU of the premium blackout product (must match the Bits product SKU in
+  // the Twitch developer console and the overlay's dispatch).
+  var BLACKOUT_SKU = "stream_blackout";
+  var BLACKOUT_DEFAULT_BITS = 1000;
+
   var twitch = window.Twitch ? window.Twitch.ext : null;
   var authToken = null;
   var channelId = null;
+  // True from the moment useBits is called until Twitch reports the
+  // transaction complete or cancelled: stops a double click firing twice.
+  var pending = false;
+  var confirmEl = null;
 
   var productsEl = document.getElementById("products");
   var statusEl = document.getElementById("status");
@@ -44,10 +60,12 @@
   // Some viewers can't use Bits (not logged in, unsupported client). Reflect it
   // rather than showing dead buttons.
   twitch.bits.onTransactionComplete(function (tx) {
+    pending = false;
     sendReceipt(tx);
   });
 
   twitch.bits.onTransactionCancelled(function () {
+    pending = false;
     setStatus("Cancelled.");
     setButtonsDisabled(false);
   });
@@ -65,6 +83,7 @@
   }
 
   function renderProducts(products) {
+    confirmEl = null;
     productsEl.innerHTML = "";
     var usable = products.filter(function (p) {
       return p && p.sku;
@@ -88,12 +107,88 @@
       btn.appendChild(name);
       btn.appendChild(cost);
       btn.addEventListener("click", function () {
+        if (pending || confirmEl) return;
         setStatus("");
-        setButtonsDisabled(true);
-        twitch.bits.useBits(p.sku);
+        if (p.sku === BLACKOUT_SKU) {
+          showBlackoutConfirm(p);
+          return;
+        }
+        useBits(p.sku);
       });
       productsEl.appendChild(btn);
     });
+  }
+
+  function useBits(sku) {
+    if (pending) return;
+    pending = true;
+    setButtonsDisabled(true);
+    twitch.bits.useBits(sku);
+  }
+
+  // Inline confirm for stream_blackout, shown under the product list. Product
+  // buttons stay disabled while it is open; Cancel closes it without calling
+  // useBits.
+  function showBlackoutConfirm(p) {
+    var amount = p.cost && p.cost.amount ? p.cost.amount : BLACKOUT_DEFAULT_BITS;
+    setButtonsDisabled(true);
+
+    var box = document.createElement("div");
+    box.className = "confirm";
+    box.setAttribute("role", "alertdialog");
+    box.setAttribute("aria-label", "Confirm stream blackout");
+
+    var title = document.createElement("p");
+    title.className = "confirm-title";
+    title.textContent = "End the stream?";
+
+    var warning = document.createElement("p");
+    warning.className = "confirm-text";
+    warning.textContent =
+      "Using " + amount + " Bits starts a 10-second countdown that ends the " +
+      "stream via OBS. It can't be cancelled once it starts. It isn't " +
+      "guaranteed to run if the streamer's overlay or blackout toggle is off. " +
+      "Bits used are non-refundable.";
+
+    var actions = document.createElement("div");
+    actions.className = "confirm-actions";
+
+    var confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.className = "confirm-yes";
+    confirmBtn.textContent = "Confirm";
+
+    var cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "confirm-no";
+    cancelBtn.textContent = "Cancel";
+
+    confirmBtn.addEventListener("click", function () {
+      if (confirmEl !== box) return; // already handled (double click)
+      closeConfirm();
+      useBits(p.sku);
+    });
+    cancelBtn.addEventListener("click", function () {
+      if (confirmEl !== box) return;
+      closeConfirm();
+      setButtonsDisabled(false);
+    });
+
+    actions.appendChild(confirmBtn);
+    actions.appendChild(cancelBtn);
+    box.appendChild(title);
+    box.appendChild(warning);
+    box.appendChild(actions);
+    productsEl.appendChild(box);
+    confirmEl = box;
+    if (cancelBtn.focus) cancelBtn.focus();
+  }
+
+  function closeConfirm() {
+    if (confirmEl && confirmEl.parentNode) {
+      confirmEl.parentNode.removeChild(confirmEl);
+    }
+    confirmEl = null;
   }
 
   function setButtonsDisabled(disabled) {
