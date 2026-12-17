@@ -51,6 +51,14 @@ func (m *memGoalTx) AddContribution(c bitsgoals.Contribution) (bitsgoals.AddResu
 	return bitsgoals.AddResult{Goal: m.goal, Counted: true, JustUnlocked: unlocked}, nil
 }
 
+// CountedGoal: every counted key belongs to the one goal.
+func (m *memGoalTx) CountedGoal(_, sourceEventID string) (bitsgoals.Goal, bool, error) {
+	if !m.seen[sourceEventID] {
+		return bitsgoals.Goal{}, false, nil
+	}
+	return m.goal, true, nil
+}
+
 func (m *memGoalTx) TopContributor(int64) (bitsgoals.Contributor, bool, error) {
 	m.topSeen++
 	var best bitsgoals.Contributor
@@ -134,6 +142,11 @@ func TestManualAddUnlockEmitsGoalUnlockedExactlyOnce(t *testing.T) {
 	// nothing: the goal unlocked once.
 	if _, _, err := runManualAdd(t, addReq(50, "m2"), true); !errors.Is(err, bitsgoals.ErrNoActiveGoal) {
 		t.Fatalf("manual add after unlock: err = %v", err)
+	}
+	// A redelivery of the unlocking add is a silent replay, not "no goal".
+	if res, events, err := runManualAdd(t, addReq(400, "m1"), true); err != nil || res.Counted || res.JustUnlocked ||
+		res.Goal.Status != bitsgoals.StatusUnlocked || len(events) != 0 {
+		t.Fatalf("replay after unlock: res=%+v err=%v events=%s", res, err, kindsOf(events))
 	}
 	cheer2 := cheer
 	cheer2.TwitchMessageId = "cheer-2"

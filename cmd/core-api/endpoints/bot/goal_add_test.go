@@ -70,6 +70,16 @@ func TestGoalAddHandlerUnlockPushesGoalThenUnlockedOnce(t *testing.T) {
 	if len(pusher.frames) != 2 {
 		t.Fatalf("frames after unlock = %d", len(pusher.frames))
 	}
+
+	// A redelivery of the unlocking message is "duplicate" (the bot stays
+	// silent), not "none", and pushes nothing.
+	got = decodeJSON[bitsgoals.AddResponse](t, serve(h, http.MethodPost, "/", addBody(100, "msg-1")))
+	if got.Status != bitsgoals.AddStatusDuplicate || got.Unlocked || got.Goal == nil || got.Goal.Status != bitsgoals.StatusUnlocked {
+		t.Fatalf("redelivery after unlock = %+v", got)
+	}
+	if len(pusher.frames) != 2 {
+		t.Fatalf("frames after redelivery = %d", len(pusher.frames))
+	}
 }
 
 func TestGoalAddHandlerNoneDuplicateAndNoDevice(t *testing.T) {

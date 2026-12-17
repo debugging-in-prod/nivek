@@ -152,14 +152,16 @@ func (f *fakeGoalRelay) AddToGoal(_ context.Context, req bitsgoals.AddRequest, e
 	s := f.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.activeFound {
-		return overlayrelay.GoalAddResult{}, fmt.Errorf("manual add: %w", bitsgoals.ErrNoActiveGoal)
-	}
 	if f.seen == nil {
 		f.seen = map[string]bool{}
 	}
+	// A counted message is a replay whatever the goal's status is now
+	// (bitsgoals.AddManual's Tx.CountedGoal check).
 	if f.seen[req.MessageID] {
 		return overlayrelay.GoalAddResult{Result: bitsgoals.AddResult{Goal: s.active}}, nil
+	}
+	if !s.activeFound {
+		return overlayrelay.GoalAddResult{}, fmt.Errorf("manual add: %w", bitsgoals.ErrNoActiveGoal)
 	}
 	f.seen[req.MessageID] = true
 	g := s.active

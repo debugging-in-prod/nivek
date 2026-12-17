@@ -76,6 +76,9 @@ func TestAddManual(t *testing.T) {
 		if len(tx.adds) != 0 {
 			t.Fatalf("adds = %+v", tx.adds)
 		}
+		if len(tx.countedKeys) != 1 || tx.countedKeys[0] != "manual:msg-1" {
+			t.Fatalf("counted lookups = %v", tx.countedKeys)
+		}
 	})
 
 	t.Run("goal ended before the row lock is ErrNoActiveGoal", func(t *testing.T) {
@@ -84,6 +87,37 @@ func TestAddManual(t *testing.T) {
 		ended.Status = StatusUnlocked
 		tx := &fakeTx{active: active, found: true, addResult: AddResult{Goal: ended}}
 		if _, err := AddManual(tx, req); !errors.Is(err, ErrNoActiveGoal) {
+			t.Fatalf("err = %v", err)
+		}
+		if len(tx.countedKeys) != 1 {
+			t.Fatalf("counted lookups = %v", tx.countedKeys)
+		}
+	})
+
+	t.Run("replay after the goal unlocked or was cancelled is not counted, not an error", func(t *testing.T) {
+		t.Parallel()
+		for _, status := range []string{StatusUnlocked, StatusCancelled} {
+			ended := active
+			ended.Status, ended.Current = status, 400
+			// No active goal at all.
+			tx := &fakeTx{counted: ended, countedFound: true}
+			res, err := AddManual(tx, req)
+			if err != nil || res.Counted || res.JustUnlocked || res.Goal != ended || len(tx.adds) != 0 {
+				t.Fatalf("%s, no active goal: res=%+v err=%v adds=%d", status, res, err, len(tx.adds))
+			}
+			// The goal ended between the lookup and the row lock.
+			tx = &fakeTx{active: active, found: true, addResult: AddResult{Goal: ended}, counted: ended, countedFound: true}
+			res, err = AddManual(tx, req)
+			if err != nil || res.Counted || res.JustUnlocked || res.Goal != ended {
+				t.Fatalf("%s, ended before lock: res=%+v err=%v", status, res, err)
+			}
+		}
+	})
+
+	t.Run("a counted-goal lookup error is returned", func(t *testing.T) {
+		t.Parallel()
+		boom := errors.New("boom")
+		if _, err := AddManual(&fakeTx{countedErr: boom}, req); !errors.Is(err, boom) || errors.Is(err, ErrNoActiveGoal) {
 			t.Fatalf("err = %v", err)
 		}
 	})

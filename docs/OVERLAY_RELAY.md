@@ -278,10 +278,13 @@ add that reaches the target, the same single `goal_unlocked`.
   `cheer` frame precedes the `goal` frame.
 - **Marked, not credited.** The row is stored under chatter id `manual` with
   contribution key `manual:<chat message id>` (a redelivered chat message
-  counts once) and `source` `cheer` (the table's CHECK allows only the three
-  real sources; no schema change). `TopContributors` excludes chatter id
-  `manual`, so a test add never appears in `!goal`'s "Top:" list, the
-  dashboard, or `top_contributor`.
+  counts once and is `duplicate`, so the bot stays silent, even after the
+  goal unlocked or was cancelled) and `source` `cheer` (the table's CHECK
+  allows only the three real sources; no schema change). `TopContributors`
+  excludes chatter id `manual`, so a test add never appears in `!goal`'s
+  "Top:" list, the dashboard, or `top_contributor`. Any future per-source
+  count or sum must also exclude chatter id `manual`, or test Bits are
+  counted as cheers.
 - **Atomic.** If the append fails the whole add rolls back (core-api returns
   500, the bot stays silent), so a committed unlock always has its
   `goal_unlocked` when the broadcaster has an overlay device. No active goal

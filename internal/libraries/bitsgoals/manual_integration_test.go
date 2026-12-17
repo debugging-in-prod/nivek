@@ -76,3 +76,90 @@ func TestIntegrationManualAddNotATopContributor(t *testing.T) {
 		t.Fatalf("rows = %d sum = %d, want 3 rows summing to current 1000", rows, sum)
 	}
 }
+
+// TestIntegrationManualAddReplayAfterGoalEnded: a redelivered manual add whose
+// goal has since unlocked or been cancelled is a silent replay (Counted false,
+// the goal it counted toward, no error), never ErrNoActiveGoal, and writes
+// nothing, also when a newer goal is active. A message never counted still
+// gets ErrNoActiveGoal, and another channel's counted key is not a replay.
+func TestIntegrationManualAddReplayAfterGoalEnded(t *testing.T) {
+	sess := integrationSession(t)
+	chs := uniqueChannels(t, sess, 2)
+	ch, other := chs[0], chs[1]
+	tag := "it_bitsgoal_manual_replay_" + testTag() + "_"
+	ctx := context.Background()
+	store := NewStore(sess)
+
+	manual := func(channel string, bits int64, id string) (AddResult, error) {
+		var res AddResult
+		err := store.InTx(ctx, func(tx Tx) error {
+			var err error
+			res, err = AddManual(tx, AddRequest{ChannelTwitchID: channel, Bits: bits, MessageID: tag + id})
+			return err
+		})
+		return res, err
+	}
+
+	// Unlocked by the add, then redelivered.
+	unlocked, err := store.CreateGoal(ctx, ch, "Chaos Mode", 500, "chaos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := manual(ch, 500, "u1"); err != nil || !res.JustUnlocked {
+		t.Fatalf("unlocking add = %+v, %v", res, err)
+	}
+	res, err := manual(ch, 500, "u1")
+	if err != nil || res.Counted || res.JustUnlocked || res.Goal.ID != unlocked.ID ||
+		res.Goal.Status != StatusUnlocked || res.Goal.Current != 500 {
+		t.Fatalf("replay after unlock = %+v, %v", res, err)
+	}
+	if _, err := manual(ch, 1, "never"); !errors.Is(err, ErrNoActiveGoal) {
+		t.Fatalf("new message, no goal: %v", err)
+	}
+	// Another channel's counted key is not this channel's replay.
+	if _, err := manual(other, 500, "u1"); !errors.Is(err, ErrNoActiveGoal) {
+		t.Fatalf("other channel: %v", err)
+	}
+
+	// Counted, then the goal is cancelled, then redelivered.
+	cancelled, err := store.CreateGoal(ctx, ch, "Confetti", 1000, "confetti")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := manual(ch, 100, "c1"); err != nil || !res.Counted {
+		t.Fatalf("add = %+v, %v", res, err)
+	}
+	if _, err := store.Cancel(ctx, ch); err != nil {
+		t.Fatal(err)
+	}
+	res, err = manual(ch, 100, "c1")
+	if err != nil || res.Counted || res.Goal.ID != cancelled.ID ||
+		res.Goal.Status != StatusCancelled || res.Goal.Current != 100 {
+		t.Fatalf("replay after cancel = %+v, %v", res, err)
+	}
+
+	// With a newer goal active, both redeliveries still count nothing.
+	fresh, err := store.CreateGoal(ctx, ch, "Fresh", 1000, "fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"u1", "c1"} {
+		if res, err := manual(ch, 100, id); err != nil || res.Counted {
+			t.Fatalf("replay %s with a new goal = %+v, %v", id, res, err)
+		}
+	}
+
+	// One row per counted add; the replays wrote none.
+	for _, c := range []struct {
+		goalID int64
+		rows   int
+		sum    int64
+	}{{unlocked.ID, 1, 500}, {cancelled.ID, 1, 100}, {fresh.ID, 0, 0}} {
+		if rows, sum := contributionRows(t, sess, c.goalID); rows != c.rows || sum != c.sum {
+			t.Fatalf("goal %d: rows = %d sum = %d, want %d / %d", c.goalID, rows, sum, c.rows, c.sum)
+		}
+	}
+	if g, _, err := store.GetActive(ctx, ch); err != nil || g.ID != fresh.ID || g.Current != 0 {
+		t.Fatalf("fresh goal = %+v, %v", g, err)
+	}
+}

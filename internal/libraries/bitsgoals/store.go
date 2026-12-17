@@ -54,6 +54,11 @@ type Tx interface {
 	GetActive(channelTwitchID string) (goal Goal, found bool, err error)
 	// AddContribution counts c toward goal c.GoalID; see dbTx.AddContribution.
 	AddContribution(c Contribution) (AddResult, error)
+	// CountedGoal returns the channel's goal, in its current state and any
+	// status, that sourceEventID was counted toward; found is false when the
+	// event was never counted toward one of the channel's goals. See
+	// dbTx.CountedGoal.
+	CountedGoal(channelTwitchID, sourceEventID string) (goal Goal, found bool, err error)
 	// TopContributor is the first row of Store.TopContributors, read inside
 	// the transaction (so it sees contributions added in it); found is false
 	// when the goal has no contributions. See dbTx.TopContributor.
@@ -174,6 +179,34 @@ func getActive(ctx context.Context, sess db.Session, channelTwitchID string) (Go
 			return Goal{}, false, nil
 		}
 		return Goal{}, false, fmt.Errorf("get active bits goal %s: %w", channelTwitchID, err)
+	}
+	return g, true, nil
+}
+
+// CountedGoal looks up the goal a contribution key was counted toward,
+// restricted to the channel's own goals. A contribution row only exists for
+// an event that counted (AddContribution never records one for a non-active
+// goal), so found means "already counted", whatever the goal's status is now.
+// It lets a replay be told apart from "no active goal" after the goal it
+// counted toward unlocked or was cancelled. Read-only; the unique index on
+// source_event_id serves it.
+func (t *dbTx) CountedGoal(channelTwitchID, sourceEventID string) (Goal, bool, error) {
+	q := `SELECT ` + goalColumns + `
+		  FROM nivek.bits_goal
+		 WHERE channel_twitch_id = $1
+		   AND id = (SELECT goal_id
+		               FROM nivek.bits_goal_contribution
+		              WHERE source_event_id = $2)`
+	row, err := t.sess.SQL().QueryRowContext(t.ctx, q, channelTwitchID, sourceEventID)
+	if err != nil {
+		return Goal{}, false, fmt.Errorf("counted bits goal %s/%s: %w", channelTwitchID, sourceEventID, err)
+	}
+	g, err := scanGoal(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Goal{}, false, nil
+		}
+		return Goal{}, false, fmt.Errorf("counted bits goal %s/%s: %w", channelTwitchID, sourceEventID, err)
 	}
 	return g, true, nil
 }

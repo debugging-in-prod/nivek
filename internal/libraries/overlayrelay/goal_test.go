@@ -119,6 +119,9 @@ func (f *fakeGoalTx) AddContribution(c bitsgoals.Contribution) (bitsgoals.AddRes
 	f.adds = append(f.adds, c)
 	return f.res, f.err
 }
+func (f *fakeGoalTx) CountedGoal(string, string) (bitsgoals.Goal, bool, error) {
+	return bitsgoals.Goal{}, false, nil
+}
 func (f *fakeGoalTx) TopContributor(int64) (bitsgoals.Contributor, bool, error) {
 	f.topCalls++
 	return f.top, f.topFound, f.topErr

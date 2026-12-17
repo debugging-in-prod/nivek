@@ -24,6 +24,10 @@ import (
 //     allows cheer / power_up / extension, and widening it would mean dropping
 //     and re-adding a constraint in prod; the chatter id and event id prefix
 //     already identify the row, so the source column is left as is.
+//     Consequence: anything that counts, sums or groups contributions by
+//     source must exclude chatter_twitch_id = ManualChatterID, or test Bits
+//     show up as cheers (noted on the Source* constants and on the table in
+//     database/init.sql and prod-apply-bits-goals.sql).
 const (
 	// ManualChatterID is the chatter id every manual add is counted under.
 	ManualChatterID = "manual"
@@ -46,7 +50,8 @@ const (
 	// AddStatusNone: the channel has no active goal; nothing was counted.
 	AddStatusNone = "none"
 	// AddStatusDuplicate: this chat message was already counted (a
-	// redelivery); nothing changed. Goal is the goal's current state.
+	// redelivery); nothing changed. Goal is a goal's current state, which may
+	// be unlocked or cancelled by now: the bot stays silent either way.
 	AddStatusDuplicate = "duplicate"
 )
 
@@ -89,10 +94,17 @@ func ValidateAddRequest(req AddRequest) error {
 }
 
 // AddManual counts a manual add toward the channel's active goal inside tx,
-// through the same Tx.AddContribution as CountBits. It returns
-// ErrNoActiveGoal when the channel has no active goal, including one that
-// unlocked or was cancelled between the lookup and the row lock. A redelivery
-// of an already counted message returns Counted false and the goal's state.
+// through the same Tx.AddContribution as CountBits.
+//
+// A redelivery of an already counted message returns Counted false and a goal
+// state, never an error, whatever has happened to the goal since: while the
+// goal is active AddContribution's ON CONFLICT reports it, and once the goal
+// has unlocked or been cancelled (so there is no active goal, or the goal
+// ended before the row lock) Tx.CountedGoal finds the recorded
+// "manual:<message id>" row and the goal it counted toward is returned. Only
+// a message that was never counted gets ErrNoActiveGoal when the channel has
+// no active goal (including one that ended between the lookup and the row
+// lock).
 func AddManual(tx Tx, req AddRequest) (AddResult, error) {
 	if err := ValidateAddRequest(req); err != nil {
 		return AddResult{}, err
@@ -102,7 +114,7 @@ func AddManual(tx Tx, req AddRequest) (AddResult, error) {
 		return AddResult{}, err
 	}
 	if !found {
-		return AddResult{}, fmt.Errorf("manual add for %s: %w", req.ChannelTwitchID, ErrNoActiveGoal)
+		return manualNotCounted(tx, req)
 	}
 	res, err := tx.AddContribution(Contribution{
 		GoalID:          goal.ID,
@@ -115,7 +127,23 @@ func AddManual(tx Tx, req AddRequest) (AddResult, error) {
 		return AddResult{}, fmt.Errorf("manual add for %s: %w", req.ChannelTwitchID, err)
 	}
 	if !res.Counted && res.Goal.Status != StatusActive {
-		return AddResult{}, fmt.Errorf("manual add for %s: %w", req.ChannelTwitchID, ErrNoActiveGoal)
+		return manualNotCounted(tx, req)
 	}
 	return res, nil
+}
+
+// manualNotCounted is AddManual's outcome when the add could not count
+// because the channel has no active goal: a replay of a message already
+// counted toward one of the channel's goals (any status) is Counted false
+// with that goal's current state; anything else is ErrNoActiveGoal. It runs
+// in the same transaction as the lookup / row lock that found no active goal.
+func manualNotCounted(tx Tx, req AddRequest) (AddResult, error) {
+	counted, found, err := tx.CountedGoal(req.ChannelTwitchID, ManualSourceEventID(req.MessageID))
+	if err != nil {
+		return AddResult{}, fmt.Errorf("manual add for %s: %w", req.ChannelTwitchID, err)
+	}
+	if found {
+		return AddResult{Goal: counted}, nil
+	}
+	return AddResult{}, fmt.Errorf("manual add for %s: %w", req.ChannelTwitchID, ErrNoActiveGoal)
 }

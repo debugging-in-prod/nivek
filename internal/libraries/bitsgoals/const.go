@@ -37,6 +37,12 @@ const (
 
 // Contribution sources: where the Bits came from. The DB CHECK on
 // bits_goal_contribution.source allows exactly these.
+//
+// SourceCheer is not only real cheers: manual "!goal add" test adds are
+// stored with source SourceCheer (ManualSource) under the reserved chatter id
+// ManualChatterID. Any count, sum or grouping of contributions by source (per
+// source stats, a cheers total) must exclude chatter_twitch_id =
+// ManualChatterID, or test Bits are reported as cheers. See manual.go.
 const (
 	SourceCheer     = "cheer"
 	SourcePowerUp   = "power_up"
@@ -85,7 +91,10 @@ type Contribution struct {
 	ChatterTwitchID string
 	ChatterLogin    string
 	Bits            int64
-	Source          string
+	// Source is one of the Source* constants. A manual add uses SourceCheer
+	// with ChatterTwitchID ManualChatterID, so source alone does not mean
+	// real Bits (see the Source* constants).
+	Source string
 }
 
 // AddResult is the outcome of Tx.AddContribution.

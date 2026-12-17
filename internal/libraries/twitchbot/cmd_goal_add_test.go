@@ -183,7 +183,18 @@ func TestGoalAddSilentCases(t *testing.T) {
 	if got := broadcasterSays(b, clk, "m3", "!goal add 5"); len(got) != 0 {
 		t.Fatalf("unknown status: %q", got)
 	}
-	if calls := fake.callList(); len(calls) != 3 {
+	// A redelivery after the goal unlocked or was cancelled: core-api says
+	// "duplicate" with the ended goal, and the bot must not answer with the
+	// no-goal line (or anything else).
+	for i, status := range []string{bitsgoals.StatusUnlocked, bitsgoals.StatusCancelled} {
+		g := activeGoal(500, 500)
+		g.Status = status
+		fake.add = bitsgoals.AddResponse{Status: bitsgoals.AddStatusDuplicate, Goal: g}
+		if got := broadcasterSays(b, clk, fmt.Sprint("m", 4+i), "!goal add 5"); len(got) != 0 {
+			t.Fatalf("duplicate after %s: %q", status, got)
+		}
+	}
+	if calls := fake.callList(); len(calls) != 5 {
 		t.Fatalf("calls = %v", calls)
 	}
 }

@@ -301,6 +301,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS bits_goal_one_active_uniq
   ON nivek.bits_goal (channel_twitch_id)
   WHERE status = 'active';
 
+-- source: manual "!goal add" test adds are stored as source = 'cheer' under
+-- the reserved chatter_twitch_id 'manual' (source_event_id 'manual:<msg id>').
+-- Any per-source count or sum must exclude chatter_twitch_id = 'manual', or
+-- test Bits are counted as cheers. See bitsgoals/manual.go.
 CREATE TABLE IF NOT EXISTS nivek.bits_goal_contribution (
     id                BIGSERIAL PRIMARY KEY,
     goal_id           BIGINT NOT NULL REFERENCES nivek.bits_goal (id),
