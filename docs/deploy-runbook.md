@@ -216,6 +216,22 @@ One additive index on `channel_currency_balance` and one seed row, both in
    loads it. Before applying, check that no channel has a custom `!top`
    (the query is in the file header).
 
+### Follow-up: `!roulette`
+
+No schema change (the ledger reasons `roulette_bet` / `roulette_win` fit the
+unconstrained `reason` column). One seed row, applied in this order:
+
+1. Merge/deploy the PR so core-api has `POST /bot/roulette/spin` and the bot
+   has the `roulette` handler. Restart core-api (wait for healthy), then
+   restart twitch-bot, and confirm a clean boot in `journalctl -u twitch-bot`.
+   `!roulette` stays inactive until its row exists.
+2. Only after step 1 is verified, apply
+   `database/prod-apply-roulette-commands.sql` (the `!roulette` seed row), then
+   restart core-api and the bot so the bot loads it. Before applying, check
+   that no channel has a custom `!roulette` (the query is in the file header).
+3. The overlay wheel ships in a separate overlay PR; until then `roulette`
+   events are logged as an unknown kind and the cursor still advances.
+
 ### Follow-up: channel points buy coins
 
 One schema-only SQL file, `database/prod-apply-channel-points-coins.sql`. It

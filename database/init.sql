@@ -140,6 +140,15 @@ INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, 
     ('!top', 'builtin', 'top', 'everyone', 30, 'Shows the top 5 balances of this channel''s bonus currency (coins by default). Balances are per channel.')
 ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
 
+-- !roulette: one bet on a single-zero roulette wheel with the same per-channel
+-- currency as !slots. Same fresh-database-only reasoning as above; production
+-- gets the row from database/prod-apply-roulette-commands.sql, applied only
+-- after the new binary is deployed and the bot restarted. cooldown_secs 0 =
+-- the bot's defaults (5s global / 15s per user), like !slots.
+INSERT INTO nivek.command (trigger, kind, handler_key, min_role, cooldown_secs, description) VALUES
+    ('!roulette', 'builtin', 'roulette', 'everyone', 0, 'Bet this channel''s bonus currency on a roulette wheel (0-36, single zero). "!roulette <amount> <bet>" where <bet> is red, black, even, odd (pays 2x) or a number 0-36 (pays 36x), e.g. "!roulette 100 red". 0 loses red/black/even/odd. Balances are per channel.')
+ON CONFLICT (trigger) WHERE scope = 'global' DO NOTHING;
+
 -- !goal: mods/broadcaster create, show and cancel the channel's group Bits
 -- goal from chat. Same fresh-database-only reasoning as above; production
 -- gets the row from database/prod-apply-goal-command.sql, applied only after

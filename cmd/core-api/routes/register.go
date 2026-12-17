@@ -163,6 +163,9 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.POST(apilib.PostBotCurrencyBalance, bot.NewPostCurrencyBalanceEndpoint(svc), botAuth)
 	e.POST(apilib.PostBotSlotsRefill, bot.NewPostSlotsRefillEndpoint(svc), botAuth)
 	e.GET(apilib.GetBotCurrencyTop, bot.NewGetCurrencyTopEndpoint(svc), botAuth)
+	// !roulette: same currency as !slots; relays win/loss to the overlay
+	// through the same relay, registry and ingest lock.
+	e.POST(apilib.PostBotRouletteSpin, bot.NewPostRouletteSpinEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
 	// !goal (group Bits goal, mods only; the bot checks the role). Create and
 	// cancel also relay a "goal" frame to the broadcaster's overlay, so they
 	// share the overlay relay, registry and ingest lock. Counting stays with

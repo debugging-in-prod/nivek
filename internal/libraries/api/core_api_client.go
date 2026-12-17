@@ -107,6 +107,9 @@ type CoreAPIClient interface {
 	SlotsRefill(ctx context.Context, req slots.RefillRequest) (slots.RefillResponse, error)
 	// CurrencyTop returns the channel's top balances for !top. Read-only.
 	CurrencyTop(ctx context.Context, channelTwitchID string) (slots.LeaderboardResponse, error)
+	// RouletteSpin runs one !roulette spin server-side (outcome, ledger and
+	// overlay event all happen in core-api) and returns the result.
+	RouletteSpin(ctx context.Context, req slots.RouletteSpinRequest) (slots.RouletteSpinResponse, error)
 
 	// GoalStatus returns the channel's group Bits goal for !goal: the active
 	// goal with its top contributors, else a recently unlocked goal, else none.
@@ -652,6 +655,18 @@ func (c *coreAPIClientImpl) CurrencyTop(ctx context.Context, channelTwitchID str
 	var resp slots.LeaderboardResponse
 	if err := c.doCtx(ctx, http.MethodGet, GetBotCurrencyTop, q.Encode(), nil, &resp); err != nil {
 		return slots.LeaderboardResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) RouletteSpin(ctx context.Context, req slots.RouletteSpinRequest) (slots.RouletteSpinResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return slots.RouletteSpinResponse{}, fmt.Errorf("marshal roulette spin: %w", err)
+	}
+	var resp slots.RouletteSpinResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotRouletteSpin, "", body, &resp); err != nil {
+		return slots.RouletteSpinResponse{}, err
 	}
 	return resp, nil
 }

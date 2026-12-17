@@ -86,6 +86,7 @@ undone.** Deduplication happens at ingest too, but the overlay is the last line.
 | `power_up` | Twitch EventSub `channel.custom_power_up_redemption.add` | `PowerUpPayload` |
 | `extension` | `POST /api/overlay/extension` (verified Bits receipt) | `ExtensionPayload` |
 | `slots` | `POST /api/bot/slots/spin` (a `!slots` chat spin, via the bot) | `SlotsPayload` |
+| `roulette` | `POST /api/bot/roulette/spin` (a `!roulette` chat spin, via the bot) | `RoulettePayload` |
 | `goal` | A Bits event (`cheer`, `power_up`, `extension`) or a broadcaster's `!goal add` test add (`POST /api/bot/goal/add`) that counted toward the channel's group Bits goal; a `!goal` create or cancel (`POST /api/bot/goal`, `POST /api/bot/goal/cancel`) or the same from the dashboard (`POST /api/goal`, `DELETE /api/goal`); also the after-ready state frame | `GoalPayload` |
 | `goal_unlocked` | The one contribution (real Bits or a `!goal add` test add) that unlocked a goal (right after its `goal` event) | `GoalUnlockedPayload` (`GoalPayload` + optional `top_contributor`) |
 
@@ -157,6 +158,43 @@ replays the backlog should not play a burst of stale spin animations. (Unlike a
 cheer, nothing is lost by skipping one: the currency was already settled
 server-side.) An overlay that doesn't know the kind logs it and still advances
 its cursor, which is safe.
+
+### `roulette`
+
+A `!roulette` spin in chat: one bet on a European single-zero wheel (pockets
+0-36). Delivered exactly like [`slots`](#slots): core-api picks the pocket
+(crypto/rand), commits the ledger, then ingests and pushes this event under the
+shared per-broadcaster lock, only for broadcasters with an active overlay
+device (failing open on a lookup error). Only real spins (`win` / `loss`)
+produce an event; insufficient funds and a disabled channel produce none.
+
+`id` (`twitch_message_id`) is `roulette:<spin_id>`, so a repeated ingest is not
+stored or pushed twice.
+
+```json
+{"type":"event","event":{"seq":414,"kind":"roulette","id":"roulette:9a0b…","ts":"…",
+  "data":{"spin_id":"9a0b…","user":"Alice","bet_type":"straight","bet_value":"17",
+          "pocket":17,"color":"black","result":"win","bet":100,"payout":3600,
+          "new_balance":4500,"unit_name":"coins","created_at":"2026-12-05T12:00:00Z"}}}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `spin_id` | string | Unique id of the spin (32 hex chars). |
+| `user` | string | Chatter's display name (falls back to the login). |
+| `bet_type` | string | `"straight"`, `"red"`, `"black"`, `"even"` or `"odd"`. |
+| `bet_value` | string | `"0"`..`"36"` for `straight`; otherwise the same as `bet_type`. |
+| `pocket` | int | Winning pocket, 0..36. |
+| `color` | string | `"green"` (0), `"red"` or `"black"` (European layout). |
+| `result` | string | `"win"` or `"loss"`. |
+| `bet` | int | Amount debited for the spin. |
+| `payout` | int | Gross amount credited on a win (36x the bet for `straight`, 2x otherwise); `0` on a loss. 0 loses every outside bet. |
+| `new_balance` | int | Chatter's balance in this channel after the spin. |
+| `unit_name` | string | The channel's currency name (`coins` by default). |
+| `created_at` | string | When the spin happened, RFC 3339 in UTC. |
+
+As with `slots`, the overlay should dedupe on `id` and skip stale replayed
+spins; an overlay that doesn't know the kind logs it and advances its cursor.
 
 ### `goal` and `goal_unlocked`
 
