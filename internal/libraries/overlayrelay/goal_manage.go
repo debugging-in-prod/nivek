@@ -24,6 +24,7 @@ type GoalManagerReader interface {
 type GoalManagerRelay interface {
 	HasActiveDevice(broadcasterTwitchID string) (bool, error)
 	ChangeGoal(ctx context.Context, channelTwitchID string, emit bool, change GoalChange) (GoalChangeResult, error)
+	AddToGoal(ctx context.Context, req bitsgoals.AddRequest, emit bool, warn func(error)) (GoalAddResult, error)
 }
 
 // FramePusher is the part of Registry GoalManager pushes with.
@@ -35,7 +36,8 @@ type FramePusher interface {
 // cancelled, for every caller: the !goal chat command (core-api /bot/goal)
 // and the dashboard (core-api /goal). Both go through the same validation,
 // the same store calls and the same overlay "goal" frame, so they cannot
-// drift. It never posts to chat.
+// drift. Add (the broadcaster's "!goal add" test add) is bot-only. It never
+// posts to chat.
 type GoalManager struct {
 	goals       GoalManagerReader
 	relay       GoalManagerRelay
@@ -147,6 +149,53 @@ func (m *GoalManager) Cancel(ctx context.Context, channelTwitchID string) (bitsg
 	default:
 		return bitsgoals.CancelResponse{}, err
 	}
+}
+
+// Add counts the broadcaster's manual test add ("!goal add <bits>") toward
+// the channel's active goal, through relay.AddToGoal: the same contribution
+// path, locking and unlock-once rule as real Bits, and the same "goal" /
+// "goal_unlocked" overlay events, pushed after commit under the
+// broadcaster's ingest lock. The add never shows up as a top contributor.
+//
+// No active goal is status "none" and a redelivered message is "duplicate"
+// (nothing changes); neither is an error. Bad input is ErrInvalid-wrapped.
+// Who may add is the caller's check (the bot allows the broadcaster only).
+func (m *GoalManager) Add(ctx context.Context, req bitsgoals.AddRequest) (bitsgoals.AddResponse, error) {
+	if err := bitsgoals.ValidateAddRequest(req); err != nil {
+		return bitsgoals.AddResponse{}, err
+	}
+	// Outside the lock: a DB read that does not need to serialise.
+	emit, err := m.relay.HasActiveDevice(req.ChannelTwitchID)
+	if err != nil {
+		m.logger.Warnf("[BitsGoal] active-device check for %s failed, emitting goal event anyway: %v", req.ChannelTwitchID, err)
+		emit = true
+	}
+	warn := func(err error) {
+		m.logger.Warnf("[BitsGoal] manual add for %s: %v", req.ChannelTwitchID, err)
+	}
+
+	unlock := m.ingestLocks.Lock(req.ChannelTwitchID)
+	defer unlock()
+
+	res, err := m.relay.AddToGoal(ctx, req, emit, warn)
+	switch {
+	case errors.Is(err, bitsgoals.ErrNoActiveGoal):
+		return bitsgoals.AddResponse{Status: bitsgoals.AddStatusNone}, nil
+	case err != nil:
+		return bitsgoals.AddResponse{}, err
+	}
+	if res.EmitErr != nil {
+		m.logger.Errorf("[BitsGoal] manual add to goal %d for channel %s, overlay goal event skipped: %v",
+			res.Result.Goal.ID, req.ChannelTwitchID, res.EmitErr)
+	}
+	for _, event := range res.Events {
+		m.registry.Push(event.UserId, ServerFrame{Type: MsgEvent, Event: &event})
+	}
+	goal := res.Result.Goal
+	if !res.Result.Counted {
+		return bitsgoals.AddResponse{Status: bitsgoals.AddStatusDuplicate, Goal: &goal}, nil
+	}
+	return bitsgoals.AddResponse{Status: bitsgoals.AddStatusAdded, Goal: &goal, Unlocked: res.Result.JustUnlocked}, nil
 }
 
 // changeAndPush runs a goal create or cancel through relay.ChangeGoal and

@@ -214,11 +214,11 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 
 	// !goal <bits> <effect> <title> takes a free-form title that may itself
 	// contain other command words. Same shape as !cmd: dispatched up front once
-	// its seed row is loaded, mods/broadcaster only (checked before the
-	// cooldown gate; anyone else gets no reply), and return so the title is
-	// never scanned for more commands.
+	// its seed row is loaded, mods/broadcaster only ("!goal add" broadcaster
+	// only; checked before the cooldown gate, anyone else gets no reply), and
+	// return so the title is never scanned for more commands.
 	if b.goalActive() && isGoalCommand(msg) {
-		if isModOrBroadcaster(&messageEvent) &&
+		if goalRoleAllowed(&messageEvent) &&
 			b.commandAllowed(&messageEvent, goalTrigger, b.builtinCooldownSecs(goalTrigger)) {
 			log.Printf("[CMD-RECV] [%s] %s: %q", channel, chatter, msg)
 			messageEvent.matchedTrigger = goalTrigger

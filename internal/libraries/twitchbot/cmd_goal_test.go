@@ -27,8 +27,11 @@ type fakeGoalAPI struct {
 	createErr error
 	cancel    bitsgoals.CancelResponse
 	cancelErr error
+	add       bitsgoals.AddResponse
+	addErr    error
+	adds      []bitsgoals.AddRequest
 
-	calls       []string // "status:<ch>", "create:<ch>", "cancel:<ch>"
+	calls       []string // "status:<ch>", "create:<ch>", "cancel:<ch>", "add:<ch>"
 	creates     []bitsgoals.CreateRequest
 	allDeadline bool
 }
@@ -63,6 +66,14 @@ func (f *fakeGoalAPI) GoalCancel(ctx context.Context, ch string) (bitsgoals.Canc
 	defer f.mu.Unlock()
 	f.record(ctx, "cancel:"+ch)
 	return f.cancel, f.cancelErr
+}
+
+func (f *fakeGoalAPI) GoalAdd(ctx context.Context, req bitsgoals.AddRequest) (bitsgoals.AddResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record(ctx, "add:"+req.ChannelTwitchID)
+	f.adds = append(f.adds, req)
+	return f.add, f.addErr
 }
 
 func (f *fakeGoalAPI) callList() []string {

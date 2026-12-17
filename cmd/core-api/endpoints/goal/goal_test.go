@@ -102,6 +102,12 @@ func (m *memGoals) ChangeGoal(ctx context.Context, _ string, emit bool, change o
 	return res, nil
 }
 
+// AddToGoal is not reachable from the dashboard endpoints (manual adds are
+// the bot's !goal add only).
+func (m *memGoals) AddToGoal(context.Context, bitsgoals.AddRequest, bool, func(error)) (overlayrelay.GoalAddResult, error) {
+	return overlayrelay.GoalAddResult{}, errors.New("memGoals: AddToGoal not used by the dashboard")
+}
+
 type recPusher struct {
 	mu     sync.Mutex
 	frames []overlayrelay.ServerFrame

@@ -86,8 +86,8 @@ undone.** Deduplication happens at ingest too, but the overlay is the last line.
 | `power_up` | Twitch EventSub `channel.custom_power_up_redemption.add` | `PowerUpPayload` |
 | `extension` | `POST /api/overlay/extension` (verified Bits receipt) | `ExtensionPayload` |
 | `slots` | `POST /api/bot/slots/spin` (a `!slots` chat spin, via the bot) | `SlotsPayload` |
-| `goal` | A Bits event (`cheer`, `power_up`, `extension`) that counted toward the channel's group Bits goal; a `!goal` create or cancel (`POST /api/bot/goal`, `POST /api/bot/goal/cancel`) or the same from the dashboard (`POST /api/goal`, `DELETE /api/goal`); also the after-ready state frame | `GoalPayload` |
-| `goal_unlocked` | The one contribution that unlocked a goal (right after its `goal` event) | `GoalUnlockedPayload` (`GoalPayload` + optional `top_contributor`) |
+| `goal` | A Bits event (`cheer`, `power_up`, `extension`) or a broadcaster's `!goal add` test add (`POST /api/bot/goal/add`) that counted toward the channel's group Bits goal; a `!goal` create or cancel (`POST /api/bot/goal`, `POST /api/bot/goal/cancel`) or the same from the dashboard (`POST /api/goal`, `DELETE /api/goal`); also the after-ready state frame | `GoalPayload` |
+| `goal_unlocked` | The one contribution (real Bits or a `!goal add` test add) that unlocked a goal (right after its `goal` event) | `GoalUnlockedPayload` (`GoalPayload` + optional `top_contributor`) |
 
 The payload structs live in `internal/libraries/overlayrelay/const.go`.
 
@@ -252,11 +252,40 @@ overlay's on-screen thank-you. No other frame has it: `goal` frames, the
 It is the first row of `bitsgoals.Store.TopContributors` (most Bits, then
 earliest first contribution, then chatter id), read in the unlocking
 contribution's transaction, so the contribution that unlocked the goal counts.
-It is omitted when there are no contributions, and also when the lookup fails:
+Broadcaster test adds (`!goal add`, below) are never a top contributor: they
+count toward `current` but `TopContributors` leaves them out. It is omitted
+when there are no (real) contributions, and also when the lookup fails:
 the lookup is display-only, runs in its own savepoint, and a failure is logged
 (`[BitsGoals] ... goal_unlocked sent without top contributor`) without rolling
 back the contribution or the unlock event. Overlays that predate the field
 ignore unknown JSON fields, so this is backwards compatible.
+
+#### Broadcaster test adds (`!goal add`)
+
+`!goal add <bits>` (broadcaster only, `POST /api/bot/goal/add`) adds test Bits
+to the active goal without real Bits or EventSub, so a broadcaster can check
+the bar and the unlock on stream. For the overlay it is indistinguishable from
+real Bits: the same `goal` frame (`id` `goal:<goal id>:<current>`) and, for the
+add that reaches the target, the same single `goal_unlocked`.
+
+- **Same path.** The add is one `bits_goal_contribution` row counted by
+  `bitsgoals.Tx.AddContribution` (goal row lock, replay-once, unlock-once), so
+  manual and real Bits share one unlock: whichever crosses the target unlocks
+  it, and nothing counts after. The events are appended by the same code as
+  B2's (`appendGoalProgress`) in the add's transaction and pushed after commit
+  under the broadcaster's ingest lock (`overlayrelay.Service.AddToGoal`, called
+  by `GoalManager.Add`). Unlike B2 there is no triggering Bits event, so no
+  `cheer` frame precedes the `goal` frame.
+- **Marked, not credited.** The row is stored under chatter id `manual` with
+  contribution key `manual:<chat message id>` (a redelivered chat message
+  counts once) and `source` `cheer` (the table's CHECK allows only the three
+  real sources; no schema change). `TopContributors` excludes chatter id
+  `manual`, so a test add never appears in `!goal`'s "Top:" list, the
+  dashboard, or `top_contributor`.
+- **Atomic.** If the append fails the whole add rolls back (core-api returns
+  500, the bot stays silent), so a committed unlock always has its
+  `goal_unlocked` when the broadcaster has an overlay device. No active goal
+  appends nothing. Same device gate as B2.
 
 #### Goal frames on `!goal` create and cancel
 

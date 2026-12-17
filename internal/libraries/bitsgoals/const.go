@@ -6,7 +6,9 @@
 // cheer, power-up and Bits extension purchase inside the overlay relay's
 // ingest transaction (overlayrelay.GoalEffect). B3 adds the request/response
 // types and input rules for the !goal chat builtin (create / show / cancel),
-// served by core-api's /bot/goal endpoints.
+// served by core-api's /bot/goal endpoints. AddManual (manual.go) is the
+// broadcaster's "!goal add" test add: an ordinary contribution under the
+// reserved ManualChatterID, which TopContributors leaves out.
 //
 // Rules the store enforces:
 //   - At most one active goal per channel (partial unique index on
