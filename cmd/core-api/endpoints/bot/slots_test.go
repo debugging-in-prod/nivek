@@ -134,7 +134,7 @@ var spinAt = time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 
 func spinResult(status string) slots.SpinResult {
 	r := slots.SpinResult{Status: status, Bet: 10, UnitName: "coins", DisplayName: "Alice", CreatedAt: spinAt,
-		DefaultBet: 10, RefillAmount: 100}
+		DefaultBet: 10, RefillAmount: 1000}
 	switch status {
 	case slots.StatusWin:
 		r.SpinID, r.Symbols, r.Payout, r.NewBalance = "0123456789abcdef0123456789abcdef", [3]string{"seven", "seven", "seven"}, 200, 290
@@ -190,7 +190,7 @@ func TestSlotsSpinEmitsOneOverlayEvent(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := slots.SpinResponse{Status: status, Symbols: res.Symbols[:], Bet: 10, Payout: res.Payout,
-				NewBalance: res.NewBalance, UnitName: "coins", SpinID: res.SpinID, DefaultBet: 10, RefillAmount: 100}
+				NewBalance: res.NewBalance, UnitName: "coins", SpinID: res.SpinID, DefaultBet: 10, RefillAmount: 1000}
 			if fmt.Sprint(got) != fmt.Sprint(want) {
 				t.Fatalf("response = %+v, want %+v", got, want)
 			}
@@ -310,7 +310,7 @@ func TestSlotsSpinBet(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("status %d: %v", rec.Code, err)
 		}
-		if got.Status != slots.StatusInsufficientFunds || got.Bet != 50 || got.NewBalance != 4 || got.DefaultBet != 10 || got.RefillAmount != 100 {
+		if got.Status != slots.StatusInsufficientFunds || got.Bet != 50 || got.NewBalance != 4 || got.DefaultBet != 10 || got.RefillAmount != 1000 {
 			t.Fatalf("response = %+v", got)
 		}
 		if len(relay.ingests) != 0 || len(pusher.frames) != 0 {
@@ -323,7 +323,7 @@ func TestSlotsRefillHandler(t *testing.T) {
 	t.Parallel()
 	const body = `{"channel_twitch_id":"9","chatter_twitch_id":"42","chatter_login":"alice"}`
 	for _, res := range []slots.RefillResult{
-		{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "coins"},
+		{Status: slots.StatusRefilled, Balance: 1000, Amount: 1000, UnitName: "coins"},
 		{Status: slots.StatusNotEmpty, Balance: 37, UnitName: "coins"},
 		{Status: slots.StatusDisabled, UnitName: "coins"},
 	} {
@@ -552,7 +552,7 @@ func TestSlotsRoutesRequireBotHMAC(t *testing.T) {
 	t.Setenv(envKey, keyHex)
 
 	svc := &fakeSlotsService{result: spinResult(slots.StatusWin), balance: slots.BalanceResult{Balance: 5, UnitName: "beans"},
-		refill: slots.RefillResult{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "beans"}}
+		refill: slots.RefillResult{Status: slots.StatusRefilled, Balance: 1000, Amount: 1000, UnitName: "beans"}}
 	relay, pusher := &fakeRelay{}, &fakePusher{}
 	e := echo.New()
 	g := e.Group("/api")
@@ -577,7 +577,7 @@ func TestSlotsRoutesRequireBotHMAC(t *testing.T) {
 		t.Fatalf("signed balance = %+v, %v", bal, err)
 	}
 	refill, err := client.SlotsRefill(ctx, slots.RefillRequest{ChannelTwitchID: "9", ChatterTwitchID: "42", ChatterLogin: "alice"})
-	if err != nil || refill != (slots.RefillResponse{Status: slots.StatusRefilled, Balance: 100, Amount: 100, UnitName: "beans"}) {
+	if err != nil || refill != (slots.RefillResponse{Status: slots.StatusRefilled, Balance: 1000, Amount: 1000, UnitName: "beans"}) {
 		t.Fatalf("signed refill = %+v, %v", refill, err)
 	}
 	// A custom bet travels through the real client to the service.

@@ -712,20 +712,74 @@ func TestRefillAtZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Status != StatusRefilled || res.Balance != DefaultRefill || res.Amount != DefaultRefill || res.UnitName != "coins" {
-		t.Fatalf("refill = %+v", res)
+	if res.Status != StatusRefilled || res.Balance != 1000 || res.Amount != 1000 || res.UnitName != "coins" {
+		t.Fatalf("refill = %+v, want refilled with 1000", res)
 	}
-	if b, _ := store.balance("c1", "u1"); b != 100 {
-		t.Fatalf("stored balance = %d, want 100", b)
+	if b, _ := store.balance("c1", "u1"); b != 1000 {
+		t.Fatalf("stored balance = %d, want 1000", b)
 	}
 	led := store.ledgerFor("c1", "u1")
-	if len(led) != 1 || led[0].Reason != ReasonSlotsRefill || led[0].Delta != 100 || led[0].BalanceAfter != 100 || led[0].SpinID != nil {
-		t.Fatalf("ledger = %+v, want one slots_refill +100 row", led)
+	if len(led) != 1 || led[0].Reason != ReasonSlotsRefill || led[0].Delta != 1000 || led[0].BalanceAfter != 1000 || led[0].SpinID != nil {
+		t.Fatalf("ledger = %+v, want one slots_refill +1000 row", led)
 	}
 }
 
+// TestRefillDoesNotChangeSlotsDefaults pins the amounts a !refill must not
+// move: only the refill is 1000; start balance, bet, odds and payout stay.
+func TestRefillDoesNotChangeSlotsDefaults(t *testing.T) {
+	t.Parallel()
+	if DefaultRefill != 1000 || DefaultStartBalance != 100 || DefaultBet != 10 || DefaultOdds != 20 || DefaultPayout != 200 {
+		t.Fatalf("defaults refill/start/bet/odds/payout = %d/%d/%d/%d/%d, want 1000/100/10/20/200",
+			DefaultRefill, DefaultStartBalance, DefaultBet, DefaultOdds, DefaultPayout)
+	}
+}
+
+// TestSpinAfterRefillUsesSameBetAndOdds: after a refill to 1000, a plain spin
+// still costs 10, still wins on roll 0 of 1-in-20 and pays 200, and still
+// loses on any other roll.
+func TestSpinAfterRefillUsesSameBetAndOdds(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.balances[key("c1", "u1")] = 0
+	// Roll 0 of 20 => win (reel 4); roll 19 of 20 => lose (reels 0,1,2).
+	r := &rangeRecorder{inner: &scriptRoller{script: []int{0, 4, 19, 0, 1, 2}}}
+	svc := testService(store, r)
+	ctx := context.Background()
+
+	if res, err := svc.Refill(ctx, "c1", "u1", "alice"); err != nil || res.Status != StatusRefilled || res.Balance != 1000 {
+		t.Fatalf("refill = %+v, %v", res, err)
+	}
+	win, err := svc.Spin(ctx, "c1", "u1", "alice", "", 0)
+	if err != nil || win.Status != StatusWin || win.Bet != 10 || win.Payout != 200 || win.NewBalance != 1190 {
+		t.Fatalf("win after refill = %+v, %v, want bet 10, payout 200, balance 1190", win, err)
+	}
+	if win.DefaultBet != 10 || win.RefillAmount != 1000 {
+		t.Fatalf("win default bet/refill = %d/%d, want 10/1000", win.DefaultBet, win.RefillAmount)
+	}
+	lose, err := svc.Spin(ctx, "c1", "u1", "alice", "", 0)
+	if err != nil || lose.Status != StatusLose || lose.Bet != 10 || lose.Payout != 0 || lose.NewBalance != 1180 {
+		t.Fatalf("lose after refill = %+v, %v, want bet 10, balance 1180", lose, err)
+	}
+	// Each spin rolls the outcome first (1-in-N): a win then rolls one symbol,
+	// a loss three reels.
+	if len(r.ns) != 6 || r.ns[0] != DefaultOdds || r.ns[2] != DefaultOdds {
+		t.Fatalf("roll ranges = %v, want the outcome rolled 1-in-%d on both spins", r.ns, DefaultOdds)
+	}
+}
+
+// rangeRecorder records the n of every Intn call and delegates the result.
+type rangeRecorder struct {
+	inner Roller
+	ns    []int
+}
+
+func (r *rangeRecorder) Intn(n int) int {
+	r.ns = append(r.ns, n)
+	return r.inner.Intn(n)
+}
+
 // TestRefillFirstUseIsNotAStartGrant: a chatter with no balance row counts as
-// 0. The first !refill creates the row at 100 with the refill reason, not the
+// 0. The first !refill creates the row at 1000 with the refill reason, not the
 // start grant (which would leave 100 and then refuse).
 func TestRefillFirstUseIsNotAStartGrant(t *testing.T) {
 	t.Parallel()
@@ -736,8 +790,8 @@ func TestRefillFirstUseIsNotAStartGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Status != StatusRefilled || res.Balance != 100 {
-		t.Fatalf("first refill = %+v, want refilled to 100", res)
+	if res.Status != StatusRefilled || res.Balance != 1000 {
+		t.Fatalf("first refill = %+v, want refilled to 1000", res)
 	}
 	led := store.ledgerFor("c1", "u1")
 	if len(led) != 1 || led[0].Reason != ReasonSlotsRefill {
@@ -745,14 +799,14 @@ func TestRefillFirstUseIsNotAStartGrant(t *testing.T) {
 	}
 	// The row now exists, so a later !balance does not grant again.
 	b, err := svc.Balance(context.Background(), "c1", "u1", "alice")
-	if err != nil || b.Balance != 100 || len(store.ledgerFor("c1", "u1")) != 1 {
+	if err != nil || b.Balance != 1000 || len(store.ledgerFor("c1", "u1")) != 1 {
 		t.Fatalf("balance after refill = %+v, %v", b, err)
 	}
 }
 
 func TestRefillAboveZeroRefuses(t *testing.T) {
 	t.Parallel()
-	for _, bal := range []int64{1, 9, 100, 5000} {
+	for _, bal := range []int64{1, 9, 100, 999, 1000, 5000} {
 		store := newFakeStore()
 		store.balances[key("c1", "u1")] = bal
 		svc := testService(store, &scriptRoller{})
@@ -824,8 +878,8 @@ func TestConcurrentRefillsCreditOnce(t *testing.T) {
 						refilled.Add(1)
 					case StatusNotEmpty:
 						refused.Add(1)
-						if res.Balance != 100 {
-							t.Errorf("refused refill saw balance %d, want 100", res.Balance)
+						if res.Balance != 1000 {
+							t.Errorf("refused refill saw balance %d, want 1000", res.Balance)
 						}
 					}
 				})
@@ -834,8 +888,8 @@ func TestConcurrentRefillsCreditOnce(t *testing.T) {
 			if refilled.Load() != 1 || refused.Load() != 31 {
 				t.Fatalf("refilled=%d refused=%d, want exactly one credit", refilled.Load(), refused.Load())
 			}
-			if b, _ := store.balance("c1", "u1"); b != 100 {
-				t.Fatalf("final balance %d, want 100", b)
+			if b, _ := store.balance("c1", "u1"); b != 1000 {
+				t.Fatalf("final balance %d, want 1000", b)
 			}
 			if led := store.ledgerFor("c1", "u1"); len(led) != 1 || led[0].Reason != ReasonSlotsRefill {
 				t.Fatalf("ledger = %+v", led)

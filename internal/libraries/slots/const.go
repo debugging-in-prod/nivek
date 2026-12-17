@@ -33,7 +33,8 @@ const (
 	// default bet. A custom bet pays in proportion: see WinPayout.
 	DefaultPayout = int64(200)
 	// DefaultRefill is what !refill grants a chatter whose balance is 0.
-	DefaultRefill = int64(100)
+	// Granted only at exactly 0, so a refill never leaves a balance above it.
+	DefaultRefill = int64(1000)
 	// LeaderboardSize is how many chatters !top lists. Small on purpose: the
 	// reply is one chat line and must stay well under Twitch's length limit.
 	LeaderboardSize = 5
