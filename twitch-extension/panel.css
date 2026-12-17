@@ -56,3 +56,31 @@ button.product .cost {
 }
 
 .status { color: var(--muted); margin: 12px 0 0; min-height: 1.2em; font-size: 12px; }
+
+.confirm {
+  border: 1px solid #eb0400;
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: rgba(235, 4, 0, 0.08);
+}
+
+.confirm-title { margin: 0 0 4px; font-weight: 600; }
+.confirm-text { margin: 0 0 10px; font-size: 12px; color: var(--fg); overflow-wrap: anywhere; }
+
+.confirm-actions { display: flex; gap: 8px; }
+
+.confirm-actions button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+  color: #fff;
+}
+
+.confirm-actions .confirm-yes { background: #eb0400; }
+.confirm-actions .confirm-yes:hover { background: #bf0300; }
+.confirm-actions .confirm-no { background: #3a3a3d; }
+.confirm-actions .confirm-no:hover { background: #53535f; }
