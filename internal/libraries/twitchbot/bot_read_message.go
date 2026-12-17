@@ -3,7 +3,6 @@ package twitchbot
 import (
 	"encoding/json"
 	"log"
-	"slices"
 	"strings"
 )
 
@@ -292,28 +291,6 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 		}
 	}
 
-	if _, ok := b.autoShout[channel]; ok {
-		if slices.Contains(
-			b.autoShout[channel],
-			messageEvent.ChatterUserName,
-		) {
-			// Perform the shoutout ourselves instead of emitting "!so @user" for
-			// another bot to act on: a Twitch announcement (Helix Send Chat
-			// Announcement) prompting a follow, which renders with the highlighted
-			// "Announcement" header. Shared with the manual !so command via
-			// b.shoutout so both say exactly the same thing.
-			b.shoutout(channelId, chatter)
-			log.Printf("[Auto Shout] given to %s in %s", chatter, channel)
-			// Persist the shout: bump shout_count and stamp this stream's key so
-			// a restart mid-stream won't re-shout them. Off the message path.
-			go b.incrementAutoShout(channel, messageEvent.ChatterUserName)
-			i := slices.Index(b.autoShout[channel], messageEvent.ChatterUserName)
-			b.autoShout[channel] = slices.Delete(
-				b.autoShout[channel],
-				i,
-				i+1,
-			)
-		}
-	}
+	b.maybeAutoShout(channel, channelId, chatter, messageEvent.ChatterUserName)
 
 }
