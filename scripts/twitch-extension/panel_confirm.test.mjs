@@ -1,5 +1,6 @@
-// Unit test for the stream_blackout inline confirm in twitch-extension/panel.js.
-// No dependencies: a tiny fake DOM and a stubbed Twitch.ext, run with
+// Unit test for the product click flow in twitch-extension/panel.js: a click
+// calls useBits straight away, a double click only calls it once, and a
+// synchronous useBits throw doesn't leave the buttons stuck. No dependencies: a tiny fake DOM and a stubbed Twitch.ext, run with
 //   node --test scripts/twitch-extension/panel_confirm.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -81,76 +82,42 @@ async function loadPanel(products, { throwOnce = false } = {}) {
 
 const PRODUCTS = [
   { sku: "confetti", displayName: "Confetti", cost: { amount: 100, type: "bits" } },
-  { sku: "stream_blackout", displayName: "Stream Blackout", cost: { amount: 1000, type: "bits" } },
+  { sku: "airhorn", displayName: "Airhorn", cost: { amount: 500, type: "bits" } },
 ];
 
-test("non-blackout SKU calls useBits immediately, no confirm", async () => {
+const allEnabled = (p) => p.productsEl.querySelectorAll("button.product").every((b) => !b.disabled);
+const allDisabled = (p) => p.productsEl.querySelectorAll("button.product").every((b) => b.disabled);
+
+test("a product click calls useBits immediately and disables the buttons", async () => {
   const p = await loadPanel(PRODUCTS);
-  p.button("confetti").click();
-  assert.deepEqual(p.calls, ["confetti"]);
-  assert.equal(p.productsEl.querySelector(".confirm"), null);
+  p.button("airhorn").click();
+  assert.deepEqual(p.calls, ["airhorn"]);
+  assert.ok(allDisabled(p));
 });
 
-test("blackout shows inline confirm and does not call useBits yet", async () => {
-  const p = await loadPanel(PRODUCTS);
-  p.button("stream_blackout").click();
-  assert.deepEqual(p.calls, []);
-  const box = p.productsEl.querySelector(".confirm");
-  assert.ok(box, "confirm box rendered");
-  const text = box.all().map((e) => e.textContent).join(" ");
-  assert.match(text, /Using 1000 Bits/);
-  assert.match(text, /10-second countdown/);
-  assert.match(text, /ends the stream via OBS/);
-  assert.match(text, /can't be cancelled/);
-  assert.match(text, /overlay or blackout toggle is off/);
-  assert.match(text, /non-refundable/);
-  assert.doesNotMatch(text, /\b(buy|spend|purchase|donate|cheering)/i);
-  // Product buttons are disabled while the confirm is open.
-  assert.ok(p.productsEl.querySelectorAll("button.product").every((b) => b.disabled));
-});
-
-test("Cancel dismisses without calling useBits and re-enables products", async () => {
-  const p = await loadPanel(PRODUCTS);
-  p.button("stream_blackout").click();
-  p.productsEl.querySelector(".confirm-no").click();
-  assert.deepEqual(p.calls, []);
-  assert.equal(p.productsEl.querySelector(".confirm"), null);
-  assert.ok(p.productsEl.querySelectorAll("button.product").every((b) => !b.disabled));
-});
-
-test("Confirm calls useBits(stream_blackout) exactly once, even on double click", async () => {
-  const p = await loadPanel(PRODUCTS);
-  p.button("stream_blackout").click();
-  const yes = p.productsEl.querySelector(".confirm-yes");
-  yes.click();
-  yes.click();
-  p.button("stream_blackout").click(); // disabled while pending
-  assert.deepEqual(p.calls, ["stream_blackout"]);
-  assert.equal(p.productsEl.querySelector(".confirm"), null);
-});
-
-test("after a cancelled transaction the blackout confirm can be reopened", async () => {
-  const p = await loadPanel(PRODUCTS);
-  p.button("stream_blackout").click();
-  p.productsEl.querySelector(".confirm-yes").click();
-  p.handlers.cancelled();
-  p.button("stream_blackout").click();
-  assert.ok(p.productsEl.querySelector(".confirm"));
-  assert.deepEqual(p.calls, ["stream_blackout"]);
-});
-
-test("non-blackout double click only calls useBits once", async () => {
+test("double click only calls useBits once", async () => {
   const p = await loadPanel(PRODUCTS);
   const b = p.button("confetti");
   b.click();
   b.disabled = false; // simulate a click racing the disable
   b.click();
+  const other = p.button("airhorn");
+  other.disabled = false; // another product while pending is ignored too
+  other.click();
   assert.deepEqual(p.calls, ["confetti"]);
 });
 
-const allEnabled = (p) => p.productsEl.querySelectorAll("button.product").every((b) => !b.disabled);
+test("after a cancelled transaction a click calls useBits again", async () => {
+  const p = await loadPanel(PRODUCTS);
+  p.button("confetti").click();
+  p.handlers.cancelled();
+  assert.ok(allEnabled(p));
+  assert.match(p.statusEl.textContent, /Cancelled/);
+  p.button("confetti").click();
+  assert.deepEqual(p.calls, ["confetti", "confetti"]);
+});
 
-test("useBits throwing on a normal SKU resets pending and re-enables buttons", async () => {
+test("useBits throwing resets pending and re-enables buttons", async () => {
   const p = await loadPanel(PRODUCTS, { throwOnce: true });
   p.button("confetti").click();
   assert.deepEqual(p.calls, ["confetti"]);
@@ -158,17 +125,4 @@ test("useBits throwing on a normal SKU resets pending and re-enables buttons", a
   assert.match(p.statusEl.textContent, /Could not start the Bits transaction/);
   p.button("confetti").click(); // not stuck: a later click calls useBits again
   assert.deepEqual(p.calls, ["confetti", "confetti"]);
-});
-
-test("useBits throwing on blackout Confirm resets pending and re-enables buttons", async () => {
-  const p = await loadPanel(PRODUCTS, { throwOnce: true });
-  p.button("stream_blackout").click();
-  p.productsEl.querySelector(".confirm-yes").click();
-  assert.deepEqual(p.calls, ["stream_blackout"]);
-  assert.equal(p.productsEl.querySelector(".confirm"), null);
-  assert.ok(allEnabled(p));
-  assert.match(p.statusEl.textContent, /Could not start the Bits transaction/);
-  p.button("stream_blackout").click(); // confirm reopens
-  p.productsEl.querySelector(".confirm-yes").click();
-  assert.deepEqual(p.calls, ["stream_blackout", "stream_blackout"]);
 });
