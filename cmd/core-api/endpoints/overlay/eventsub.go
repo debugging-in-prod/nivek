@@ -40,7 +40,10 @@ const maxWebhookBody = 256 << 10
 // After a channel-point redemption is ingested and pushed, the same request
 // credits nivek coins for it when the broadcaster opted in (creditRedemption;
 // the rule lives in the slots package, channel_points.go). The overlay
-// forwarding is unaffected either way.
+// forwarding is unaffected either way. A broadcaster who opted in but has no
+// overlay device still gets redemptions here (their redemption subscription
+// is kept for channel points alone); those skip the overlay log and are only
+// credited.
 func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
 	secret := func() (string, bool) {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
@@ -129,21 +132,43 @@ func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, re
 			return c.NoContent(http.StatusBadRequest)
 		}
 
-		if status, done := ingestAndPush(logger, "overlay eventsub", relay, registry, ingestLocks, incoming); done {
-			return c.NoContent(status)
+		// A redemption for a broadcaster without an overlay device arrives only
+		// because they buy coins with channel points (the subscription is kept
+		// for that; see ReconcileOverlaySubscriptions). There is no overlay to
+		// feed, so it is not logged as an overlay event, which would also
+		// replay to a device minted later; it is only credited.
+		if incoming.Kind != overlayrelay.KindRedemption || redemptionFeedsOverlay(logger, relay, incoming) {
+			if status, done := ingestAndPush(logger, "overlay eventsub", relay, registry, ingestLocks, incoming); done {
+				return c.NoContent(status)
+			}
 		}
 
-		// Channel points -> coins. Runs after the event is durable and pushed,
-		// outside the ingest lock, and regardless of whether the ingest was new:
-		// a Twitch retry after a failed credit must still pay, and the
-		// per-redemption idempotency key (not the message id) stops a double
-		// credit.
+		// Channel points -> coins. Runs after the event is durable and pushed
+		// (when it feeds an overlay), outside the ingest lock, and regardless of
+		// whether the ingest was new: a Twitch retry after a failed credit must
+		// still pay, and the per-redemption idempotency key (channel, redemption
+		// id; not the message id) stops a double credit however many times or
+		// along whichever path the redemption arrives.
 		if incoming.Kind == overlayrelay.KindRedemption {
 			return c.NoContent(creditRedemption(c.Request().Context(), logger, credits, incoming))
 		}
 
 		return c.NoContent(http.StatusNoContent)
 	}
+}
+
+// redemptionFeedsOverlay reports whether a redemption should be ingested into
+// the overlay relay log: the broadcaster has an active overlay device. A failed
+// lookup fails open (ingest, as before standalone channel points existed): an
+// unused log row is better than an overlay missing an alert.
+func redemptionFeedsOverlay(logger logrus.FieldLogger, relay eventSubIngester, incoming overlayrelay.Incoming) bool {
+	has, err := relay.HasActiveDevice(incoming.BroadcasterUserID)
+	if err != nil {
+		logger.Warnf("overlay eventsub: active-device check for %s failed, ingesting redemption %s anyway: %v",
+			incoming.BroadcasterUserID, incoming.TwitchMessageID, err)
+		return true
+	}
+	return has
 }
 
 // ingestAndPush persists the event and fans it out synchronously. Twitch

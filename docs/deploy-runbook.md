@@ -257,6 +257,34 @@ missing") and acknowledged, which is safe because no channel can have opted in
 yet. To opt a channel in afterwards, set its reward id by SQL (the statement is
 in the file header).
 
+### Follow-up: channel points without an overlay device
+
+No SQL, no new env var, no bot change. `prod-apply-channel-points-coins.sql`
+(above) must already be applied.
+
+1. Merge/deploy the PR, then restart core-api and wait until it's healthy.
+   The bot doesn't need a restart (no bot change).
+2. On boot, core-api's overlay subscription reconcile now also creates a
+   `channel.channel_points_custom_reward_redemption.add` subscription on the
+   overlay callback (`OVERLAY_EVENTSUB_CALLBACK_URL`) for every channel with
+   `channel_points_reward_id` set, and prunes cheer/power-up subscriptions of
+   broadcasters without an active device. Check the core-api log for
+   `overlay reconcile: complete for N broadcaster(s) with active devices, M
+   buying coins with channel points`.
+3. A `not authorized: broadcaster must re-auth` warning for a channel means
+   the broadcaster signed in before `channel:read:redemptions` was requested.
+   They sign in to the dashboard again, then re-save Currency & Slots (or wait
+   for the next core-api restart) to get the subscription.
+
+Requirements: `OVERLAY_EVENTSUB_SECRET` and `OVERLAY_EVENTSUB_CALLBACK_URL`
+must be set (they are in prod for the overlay relay). With either unset the
+feature is off and nothing changes. The bot's `TWITCH_EVENTSUB_*` settings and
+`/eventsub` subscriptions are not touched.
+
+Rollback: redeploying the previous core-api is safe. Its reconcile prunes the
+redemption subscriptions of no-device channels on its next boot; credits
+already written stay.
+
 ## Feature rollout: group Bits goals
 
 B1 is storage only: one schema-only SQL file,

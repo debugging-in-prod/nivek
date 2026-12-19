@@ -9,7 +9,9 @@ package slots
 //	channel_points_per_coin   INTEGER NOT NULL DEFAULT 100 CHECK (> 0)
 //
 // When a viewer redeems exactly that reward, core-api's overlay EventSub
-// webhook calls CreditRedemption, which credits
+// webhook calls CreditRedemption. No overlay device is needed: core-api keeps
+// the channel's redemption subscription for as long as the reward id is set
+// (cmd/core-api/endpoints/overlay/eventsub_subs.go). CreditRedemption credits
 //
 //	coins = floor(reward_cost / channel_points_per_coin)
 //
@@ -36,6 +38,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -105,20 +108,26 @@ type ChannelPointsSettings struct {
 
 // ResolveChannelPointsSettings turns a stored row (or none) into usable
 // settings. No row, or a blank reward id, means the feature is off (empty
-// RewardID). The rate is clamped like the other amounts: <= 0 (which the DB
-// CHECK forbids anyway) falls back to the default, and it never exceeds
-// MaxAmount.
+// RewardID). So does a malformed reward id (longer than MaxRewardIDLen or with
+// characters other than [A-Za-z0-9_-]), which only a hand edit can store: a
+// Twitch reward id is a UUID, so such a value could never match a redemption
+// anyway. The rate is clamped like the other amounts: <= 0 (which the DB CHECK
+// forbids anyway) falls back to the default, and it never exceeds
+// MaxChannelPointsPerCoin, the most a dashboard save accepts.
 func ResolveChannelPointsSettings(row ChannelPointsSettings, found bool) ChannelPointsSettings {
 	if !found {
 		return ChannelPointsSettings{PointsPerCoin: DefaultChannelPointsPerCoin}
 	}
 	out := row
 	out.RewardID = strings.TrimSpace(out.RewardID)
+	if out.RewardID != "" && !validRewardID(out.RewardID) {
+		out.RewardID = ""
+	}
 	if out.PointsPerCoin <= 0 {
 		out.PointsPerCoin = DefaultChannelPointsPerCoin
 	}
-	if out.PointsPerCoin > MaxAmount {
-		out.PointsPerCoin = MaxAmount
+	if out.PointsPerCoin > MaxChannelPointsPerCoin {
+		out.PointsPerCoin = MaxChannelPointsPerCoin
 	}
 	return out
 }
@@ -173,11 +182,29 @@ type NivekChannelPointsService interface {
 	// id). A non-nil error is a store failure worth retrying; every "do
 	// nothing" outcome is a status with a nil error.
 	CreditRedemption(ctx context.Context, r RedemptionCredit) (RedemptionCreditResult, error)
+	// RewardConfigured reports whether the channel has opted in: it has a
+	// settings row whose reward id resolves to a usable one (see
+	// ResolveChannelPointsSettings). core-api uses it to decide whether the
+	// channel needs a redemption EventSub subscription without an overlay
+	// device. ErrSchemaNotMigrated (wrapped) means the columns do not exist yet.
+	RewardConfigured(ctx context.Context, channelTwitchID string) (bool, error)
+	// RewardChannels returns, sorted, every channel that has opted in (same
+	// rule as RewardConfigured). It is the set core-api keeps a redemption
+	// subscription for, on top of broadcasters with an active overlay device.
+	// ErrSchemaNotMigrated (wrapped) means the columns do not exist yet.
+	RewardChannels(ctx context.Context) ([]string, error)
 }
 
 // NewChannelPointsService builds the production channel-points service.
 func NewChannelPointsService(svc nivek.NivekService) NivekChannelPointsService {
 	return newService(NewStore(svc.Postgres().GetDefaultConnection()), CryptoRoller{}, time.Now, NewSpinID)
+}
+
+// NewChannelPointsServiceWithStore builds the channel-points service over any
+// Store. core-api's webhook tests use it with an in-memory store, so the real
+// credit rules run behind the real handler without a database.
+func NewChannelPointsServiceWithStore(store Store) NivekChannelPointsService {
+	return newService(store, CryptoRoller{}, time.Now, NewSpinID)
 }
 
 // creditable reports whether r carries everything a credit needs. It does no
@@ -279,6 +306,64 @@ func (s *nivekSlotsServiceImpl) CreditRedemption(ctx context.Context, r Redempti
 		return RedemptionCreditResult{}, fmt.Errorf("channel points credit %s/%s redemption %s: %w", r.ChannelTwitchID, r.ChatterTwitchID, r.RedemptionID, err)
 	}
 	return result, nil
+}
+
+func (s *nivekSlotsServiceImpl) RewardConfigured(ctx context.Context, channelTwitchID string) (bool, error) {
+	if strings.TrimSpace(channelTwitchID) == "" {
+		return false, nil
+	}
+	row, found, err := s.store.LoadChannelPointsSettings(ctx, channelTwitchID)
+	if err != nil {
+		return false, err
+	}
+	return ResolveChannelPointsSettings(row, found).RewardID != "", nil
+}
+
+func (s *nivekSlotsServiceImpl) RewardChannels(ctx context.Context) ([]string, error) {
+	rewards, err := s.store.ChannelPointsRewards(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(rewards))
+	for channel, rewardID := range rewards {
+		if strings.TrimSpace(channel) == "" {
+			continue
+		}
+		if ResolveChannelPointsSettings(ChannelPointsSettings{RewardID: rewardID, PointsPerCoin: DefaultChannelPointsPerCoin}, true).RewardID == "" {
+			continue
+		}
+		out = append(out, channel)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ChannelPointsRewards returns channel_twitch_id -> raw reward id for every
+// settings row with a non-blank reward id. RewardChannels applies the
+// validity rule on top.
+func (s *dbStore) ChannelPointsRewards(ctx context.Context) (map[string]string, error) {
+	const q = `
+		SELECT channel_twitch_id, channel_points_reward_id
+		  FROM nivek.channel_currency_settings
+		 WHERE channel_points_reward_id IS NOT NULL
+		   AND btrim(channel_points_reward_id) <> ''`
+	rows, err := s.sess.SQL().QueryContext(ctx, q)
+	if err != nil {
+		return nil, channelPointsSettingsErr("(all)", err)
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var channel, rewardID string
+		if err := rows.Scan(&channel, &rewardID); err != nil {
+			return nil, channelPointsSettingsErr("(all)", err)
+		}
+		out[channel] = rewardID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, channelPointsSettingsErr("(all)", err)
+	}
+	return out, nil
 }
 
 func (s *dbStore) LoadChannelPointsSettings(ctx context.Context, channelTwitchID string) (ChannelPointsSettings, bool, error) {

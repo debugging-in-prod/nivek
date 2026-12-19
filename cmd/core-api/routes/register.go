@@ -109,7 +109,9 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// Dashboard Currency & Slots settings: the session broadcaster's own
 	// channel_currency_settings row only. Never posts to chat.
 	e.GET(apilib.GetCurrencySettings, currencyEp.NewGetSettingsEndpoint(svc), authenticated)
-	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc), authenticated)
+	// A save also syncs the channel's redemption EventSub subscription
+	// (channel points buy coins without an overlay device), in the background.
+	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc, overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay)), authenticated)
 
 	// Public DF dashboard and HMAC-authenticated ingest.
 	e.GET(apilib.GetDFSnapshot, df.NewGetSnapshotEndpoint(svc))

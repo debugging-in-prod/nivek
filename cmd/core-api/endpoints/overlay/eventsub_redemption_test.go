@@ -145,7 +145,7 @@ func serveEventSub(t *testing.T, relay *fakeIngester, pusher *fakePusher, credit
 }
 
 func TestEventSubRedemptionCredits(t *testing.T) {
-	relay := &fakeIngester{isNew: true}
+	relay := &fakeIngester{isNew: true, hasDevice: true}
 	pusher := &fakePusher{}
 	credits := &fakeCreditor{result: slots.RedemptionCreditResult{Status: slots.StatusRedemptionCredited, Coins: 2, Remainder: 50, PointsPerCoin: 100}}
 
@@ -173,7 +173,7 @@ func TestEventSubRedemptionCredits(t *testing.T) {
 func TestEventSubRedemptionRetryStillCredits(t *testing.T) {
 	// A Twitch retry of a message already in the log: not pushed again, but
 	// the credit is still attempted (it is idempotent on the redemption id).
-	relay := &fakeIngester{isNew: false}
+	relay := &fakeIngester{isNew: false, hasDevice: true}
 	pusher := &fakePusher{}
 	credits := &fakeCreditor{result: slots.RedemptionCreditResult{Status: slots.StatusRedemptionCredited, Coins: 1}}
 
@@ -200,7 +200,7 @@ func TestEventSubRedemptionCreditOutcomes(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			relay := &fakeIngester{isNew: true}
+			relay := &fakeIngester{isNew: true, hasDevice: true}
 			pusher := &fakePusher{}
 			code := serveEventSub(t, relay, pusher, c.credits, signedRequest("msg-1", overlayrelay.SubTypeRedemption, redemptionBody("red-1", 100)))
 			if code != c.wantCode {
@@ -215,7 +215,7 @@ func TestEventSubRedemptionCreditOutcomes(t *testing.T) {
 }
 
 func TestEventSubNilCreditorAcks(t *testing.T) {
-	relay := &fakeIngester{isNew: true}
+	relay := &fakeIngester{isNew: true, hasDevice: true}
 	pusher := &fakePusher{}
 	code := serveEventSub(t, relay, pusher, nil, signedRequest("msg-1", overlayrelay.SubTypeRedemption, redemptionBody("red-1", 100)))
 	if code != http.StatusNoContent || pusher.pushes != 1 {
@@ -244,7 +244,7 @@ func TestEventSubIngestFailureSkipsCredit(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			relay := &fakeIngester{err: c.err}
+			relay := &fakeIngester{err: c.err, hasDevice: true}
 			pusher := &fakePusher{}
 			credits := &fakeCreditor{}
 			code := serveEventSub(t, relay, pusher, credits, signedRequest("msg-1", overlayrelay.SubTypeRedemption, redemptionBody("red-1", 100)))

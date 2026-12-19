@@ -195,3 +195,37 @@ func TestIntegrationChannelPointsConcurrentDuplicates(t *testing.T) {
 		t.Fatalf("ledger sum=%d rows=%d balance=%d, want 110 over 2 rows", sum, rows, storedBalance(t, sess, ch[0], "u1"))
 	}
 }
+
+// TestIntegrationRewardChannels: the opted-in channel list core-api keeps
+// redemption subscriptions for reads only rows with a usable reward id.
+func TestIntegrationRewardChannels(t *testing.T) {
+	sess := integrationSession(t)
+	ch := uniqueChannels(t, sess, 5)
+	ctx := context.Background()
+	svc := newService(NewStore(sess), CryptoRoller{}, time.Now, NewSpinID)
+
+	for i, reward := range []any{"it-reward-a", nil, "   ", "bad reward!", "it-reward-b"} {
+		if _, err := sess.SQL().ExecContext(ctx, `INSERT INTO nivek.channel_currency_settings
+			(channel_twitch_id, channel_points_reward_id) VALUES ($1, $2)`, ch[i], reward); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := svc.RewardChannels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := map[string]bool{}
+	for _, c := range got {
+		in[c] = true
+	}
+	for i, want := range []bool{true, false, false, false, true} {
+		if in[ch[i]] != want {
+			t.Fatalf("channel %d (%s) listed = %v, want %v (got %v)", i, ch[i], in[ch[i]], want, got)
+		}
+		configured, err := svc.RewardConfigured(ctx, ch[i])
+		if err != nil || configured != want {
+			t.Fatalf("RewardConfigured(%d) = %v, %v; want %v", i, configured, err, want)
+		}
+	}
+}

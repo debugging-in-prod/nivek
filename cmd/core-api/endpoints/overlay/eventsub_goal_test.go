@@ -71,10 +71,11 @@ func TestEventSubBitsKindsCountTowardGoal(t *testing.T) {
 }
 
 func TestEventSubRedemptionHasNoGoalEffect(t *testing.T) {
-	relay := &fakeIngester{isNew: true}
+	relay := &fakeIngester{isNew: true, hasDevice: true}
 	pusher := &fakePusher{}
 	code := serveEventSub(t, relay, pusher, &fakeCreditor{}, signedRequest("msg-1", overlayrelay.SubTypeRedemption, redemptionBody("red-1", 100)))
-	if code != http.StatusNoContent || len(relay.withEffect) != 1 || relay.withEffect[0] || relay.deviceCalls != 0 {
+	// One device lookup: the overlay-feed gate for redemptions, not a goal check.
+	if code != http.StatusNoContent || len(relay.withEffect) != 1 || relay.withEffect[0] || relay.deviceCalls != 1 {
 		t.Fatalf("status=%d withEffect=%v deviceCalls=%d", code, relay.withEffect, relay.deviceCalls)
 	}
 }

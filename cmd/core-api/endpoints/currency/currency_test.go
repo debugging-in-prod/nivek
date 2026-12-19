@@ -60,12 +60,27 @@ type rig struct {
 	store *memSettings
 	get   echo.HandlerFunc
 	put   echo.HandlerFunc
+
+	savedMu sync.Mutex
+	saved   []string // channels passed to the onSaved hook
 }
 
 func newRig() *rig {
 	store := newMemSettings()
 	svc := slots.NewCurrencySettingsServiceWithStore(store)
-	return &rig{store: store, get: getSettingsHandler(svc, quietLogger()), put: putSettingsHandler(svc, quietLogger())}
+	r := &rig{store: store, get: getSettingsHandler(svc, quietLogger())}
+	r.put = putSettingsHandler(svc, quietLogger(), func(ch string) {
+		r.savedMu.Lock()
+		defer r.savedMu.Unlock()
+		r.saved = append(r.saved, ch)
+	})
+	return r
+}
+
+func (r *rig) hookCalls() []string {
+	r.savedMu.Lock()
+	defer r.savedMu.Unlock()
+	return append([]string(nil), r.saved...)
 }
 
 func strPtr(s string) *string { return &s }
@@ -264,7 +279,43 @@ func TestCurrencySettingsRejects(t *testing.T) {
 			if r.store.writes != 0 {
 				t.Fatalf("rejected request wrote %d rows", r.store.writes)
 			}
+			if calls := r.hookCalls(); len(calls) != 0 {
+				t.Fatalf("rejected request ran the save hook: %v", calls)
+			}
 		})
+	}
+}
+
+// A successful save runs the subscription-sync hook once, with the session
+// channel (never a channel from the body); a failed save does not run it, and
+// a panicking hook cannot fail a save that already committed.
+func TestCurrencySettingsSaveRunsHook(t *testing.T) {
+	r := newRig()
+	mallory := &userlib.User{Id: 9, TwitchID: strPtr(" 999 ")}
+	body := strings.Replace(validBody, `{`, `{"channel_twitch_id":"111",`, 1)
+	if rec := call(t, r.put, http.MethodPut, body, mallory); rec.Code != http.StatusOK {
+		t.Fatalf("put = %d %s", rec.Code, rec.Body)
+	}
+	if calls := r.hookCalls(); len(calls) != 1 || calls[0] != "999" {
+		t.Fatalf("hook calls = %v, want [999]", calls)
+	}
+	if rec := call(t, r.get, http.MethodGet, "", mallory); rec.Code != http.StatusOK || len(r.hookCalls()) != 1 {
+		t.Fatalf("a GET ran the hook: %v", r.hookCalls())
+	}
+
+	r.store.failAll = true
+	if rec := call(t, r.put, http.MethodPut, validBody, mallory); rec.Code != http.StatusInternalServerError || len(r.hookCalls()) != 1 {
+		t.Fatalf("failed save: status %d hook calls %v", rec.Code, r.hookCalls())
+	}
+
+	store := newMemSettings()
+	panicky := putSettingsHandler(slots.NewCurrencySettingsServiceWithStore(store), quietLogger(), func(string) { panic("boom") })
+	if rec := call(t, panicky, http.MethodPut, validBody, mallory); rec.Code != http.StatusOK || store.writes != 1 {
+		t.Fatalf("panicking hook: status %d writes %d", rec.Code, store.writes)
+	}
+	nilHook := putSettingsHandler(slots.NewCurrencySettingsServiceWithStore(newMemSettings()), quietLogger(), nil)
+	if rec := call(t, nilHook, http.MethodPut, validBody, mallory); rec.Code != http.StatusOK {
+		t.Fatalf("nil hook: status %d", rec.Code)
 	}
 }
 

@@ -96,17 +96,32 @@ type ChannelSettingsResponse struct {
 // control characters become spaces, whitespace runs collapse, and the result
 // is trimmed. It must then be 1..MaxUnitNameLen characters.
 func NormalizeUnitName(s string) (string, error) {
+	s = cleanUnitName(s)
+	if s == "" || utf8.RuneCountInString(s) > MaxUnitNameLen {
+		return "", invalid(fmt.Sprintf("unit_name must be 1-%d characters", MaxUnitNameLen))
+	}
+	return s, nil
+}
+
+// cleanUnitName turns control characters (and invalid UTF-8) into spaces,
+// collapses whitespace runs and trims. NormalizeUnitName (a save) and
+// ResolveSettings (a stored row, possibly edited by hand) share it, so a name
+// with a stray control character is shown, used in chat and saved back the
+// same way.
+func cleanUnitName(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if r == utf8.RuneError || unicode.IsControl(r) {
 			return ' '
 		}
 		return r
 	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	if s == "" || utf8.RuneCountInString(s) > MaxUnitNameLen {
-		return "", invalid(fmt.Sprintf("unit_name must be 1-%d characters", MaxUnitNameLen))
-	}
-	return s, nil
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// validRewardID reports whether id (already trimmed) is a reward id a save
+// would accept: 1..MaxRewardIDLen of [A-Za-z0-9_-].
+func validRewardID(id string) bool {
+	return id != "" && len(id) <= MaxRewardIDLen && rewardIDRe.MatchString(id)
 }
 
 // NormalizeChannelSettingsRequest validates a dashboard save and returns the
@@ -189,6 +204,12 @@ func NormalizeChannelSettingsRequest(r ChannelSettingsRequest) (ChannelSettings,
 // resolveChannelSettings turns a stored row into what the bot actually uses,
 // with the same clamping as ResolveSettings and ResolveChannelPointsSettings,
 // so the dashboard never shows a value the bot would not apply.
+//
+// Those resolvers clamp to the same bounds a save accepts, so a row edited by
+// hand to an out-of-range value (odds above MaxOdds, a rate above
+// MaxChannelPointsPerCoin, a malformed reward id, control characters in the
+// name, a too-long name) is shown as a value the broadcaster can save back
+// unchanged instead of one the PUT would refuse with 400.
 func resolveChannelSettings(row ChannelSettings) ChannelSettings {
 	s := ResolveSettings(Settings{
 		UnitName:     row.UnitName,

@@ -16,11 +16,17 @@ import (
 // channel_points_reward_id; null or blank turns channel points off). 200 with
 // the saved slots.ChannelSettingsResponse, 400 with a readable message for
 // bad input (nothing is written).
-func NewPutSettingsEndpoint(svc nivek.NivekService) echo.HandlerFunc {
-	return putSettingsHandler(slots.NewCurrencySettingsService(svc), svc.Logger())
+//
+// onSaved, when non-nil, is called with the channel after every successful
+// save. routes/register.go passes the overlay package's channel points
+// subscription sync, which keeps the channel's redemption EventSub
+// subscription in line with channel_points_reward_id. It must not block (the
+// sync runs in its own goroutine) and cannot affect the response.
+func NewPutSettingsEndpoint(svc nivek.NivekService, onSaved func(channelTwitchID string)) echo.HandlerFunc {
+	return putSettingsHandler(slots.NewCurrencySettingsService(svc), svc.Logger(), onSaved)
 }
 
-func putSettingsHandler(settings slots.NivekCurrencySettingsService, logger logrus.FieldLogger) echo.HandlerFunc {
+func putSettingsHandler(settings slots.NivekCurrencySettingsService, logger logrus.FieldLogger, onSaved func(channelTwitchID string)) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		channelID, ok, resp := sessionChannelID(c)
 		if !ok {
@@ -37,6 +43,7 @@ func putSettingsHandler(settings slots.NivekCurrencySettingsService, logger logr
 		out, err := settings.Save(ctx, channelID, req)
 		switch {
 		case err == nil:
+			notifySaved(logger, onSaved, channelID)
 			return c.JSON(http.StatusOK, out)
 		case errors.Is(err, slots.ErrInvalidRequest):
 			return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -45,4 +52,18 @@ func putSettingsHandler(settings slots.NivekCurrencySettingsService, logger logr
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 		}
 	}
+}
+
+// notifySaved runs the save hook, recovering a panic so it can never fail a
+// save that already committed.
+func notifySaved(logger logrus.FieldLogger, onSaved func(string), channelID string) {
+	if onSaved == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Errorf("[Currency] settings save hook panic for %s: %v", channelID, r)
+		}
+	}()
+	onSaved(channelID)
 }
