@@ -60,6 +60,11 @@ const (
 	PostGoal   = "/goal"
 	DeleteGoal = "/goal"
 
+	// Dashboard Currency & Slots settings: the session user's own
+	// nivek.channel_currency_settings row. PUT replaces the whole row.
+	GetCurrencySettings = "/currency/settings"
+	PutCurrencySettings = "/currency/settings"
+
 	// Public usage analytics (issue #177): aggregate counts + public Twitch
 	// names only, cached 60s in core-api.
 	GetPublicStats = "/stats/public"

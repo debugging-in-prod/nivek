@@ -59,6 +59,7 @@ function getGreeting(date: Date = new Date()): string {
       <div :class="{ hidden: activePanel !== 'promo' }"><Promos /></div>
       <div :class="{ hidden: activePanel !== 'stalk' }"><Stalk /></div>
       <div :class="{ hidden: activePanel !== 'goal' }"><BitsGoal /></div>
+      <div :class="{ hidden: activePanel !== 'currency' }"><CurrencySettings /></div>
       <div :class="{ hidden: activePanel !== 'customcmd' }"><CustomCommands /></div>
       <div :class="{ hidden: activePanel !== 'cmdsettings' }"><CommandSettings /></div>
     </section>
