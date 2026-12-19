@@ -18,6 +18,7 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/alerting"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/jwt"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlaydiag"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/slots"
 )
@@ -159,6 +160,27 @@ func main() {
 			// (channel_points_reward_id set) keep a redemption subscription even
 			// without a device.
 			go overlay.ReconcileOverlaySubscriptions(ctx, cfg, overlayrelay.NewService(svc), slots.NewChannelPointsService(svc), svc.Logger())
+
+			// Overlay diagnostics retention: expired uploads are also pruned on
+			// every accepted upload; this covers a quiet stretch with none.
+			// Detached and best-effort so it never blocks or fails startup.
+			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						svc.Logger().Errorf("[OverlayDiagnostics] boot prune panic: %v", r)
+					}
+				}()
+				pruneCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				n, err := overlaydiag.NewService(svc).PruneExpired(pruneCtx)
+				if err != nil {
+					svc.Logger().Warnf("[OverlayDiagnostics] boot prune: %v", err)
+					return
+				}
+				if n > 0 {
+					svc.Logger().Infof("[OverlayDiagnostics] boot prune removed %d expired uploads", n)
+				}
+			}()
 
 			svc.RegisterShutdownHandler(func(shutdownContext context.Context) error {
 				svc.Logger().Info("graceful shutdown initiated")

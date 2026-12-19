@@ -87,6 +87,9 @@ const (
 	// Gated download of the overlay build: dashboard-session authenticated, then
 	// restricted to a whitelist of Twitch logins (redistribution POC).
 	GetOverlayDownload = "/overlay/download"
+	// Sanitized diagnostics log upload from the overlay app, authenticated by
+	// the overlay device token as a bearer header (docs/OVERLAY_DIAGNOSTICS.md).
+	PostOverlayDiagnostics = "/overlay/diagnostics"
 
 	PutCreateNewUser              = "/bot/channels/create"
 	GetActiveChannels             = "/bot/channels/active"

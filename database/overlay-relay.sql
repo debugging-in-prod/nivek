@@ -55,3 +55,31 @@ CREATE TABLE IF NOT EXISTS nivek.overlay_event (
 );
 
 CREATE INDEX IF NOT EXISTS overlay_event_created_idx ON nivek.overlay_event (created_at);
+
+-- Sanitized diagnostics logs uploaded by the overlay app ("Send diagnostics",
+-- POST /api/overlay/diagnostics, docs/OVERLAY_DIAGNOSTICS.md). Only the device
+-- id ties an upload to its sender (the owner is reachable through
+-- overlay_device); the device token is never stored. Retention is enforced by
+-- core-api: rows older than 30 days are deleted on every accepted upload and
+-- at boot, and each device keeps only its newest 20 uploads. Rows also go with
+-- their device (and so with the user).
+CREATE TABLE IF NOT EXISTS nivek.overlay_diagnostic (
+    id              BIGSERIAL PRIMARY KEY,
+    device_id       INTEGER NOT NULL REFERENCES nivek.overlay_device(id) ON DELETE CASCADE,
+    overlay_version VARCHAR(64) NOT NULL DEFAULT '',
+    os              VARCHAR(128) NOT NULL DEFAULT '',
+    godot_version   VARCHAR(64) NOT NULL DEFAULT '',
+    upload_trigger  VARCHAR(32) NOT NULL DEFAULT '',
+    client_sent_at  TIMESTAMPTZ NULL,
+    logs            TEXT NOT NULL,
+    received_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- What sent the upload ("manual" button or "startup" report). Also added by
+-- ALTER for a table created before the column existed.
+ALTER TABLE nivek.overlay_diagnostic ADD COLUMN IF NOT EXISTS upload_trigger VARCHAR(32) NOT NULL DEFAULT '';
+
+-- Serves the age-based prune.
+CREATE INDEX IF NOT EXISTS overlay_diagnostic_received_idx ON nivek.overlay_diagnostic (received_at);
+-- Serves the per-device rate-limit count and the per-device row cap.
+CREATE INDEX IF NOT EXISTS overlay_diagnostic_device_received_idx ON nivek.overlay_diagnostic (device_id, received_at DESC);

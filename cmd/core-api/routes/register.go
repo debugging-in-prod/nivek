@@ -138,6 +138,10 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// by session cookie: the client is a desktop app, and this keeps the
 	// credential out of proxy access logs.
 	e.GET(apilib.GetOverlayConnect, overlay.NewConnectEndpoint(svc, overlayRelay, overlayRegistry))
+	// Authenticated in the handler by the overlay device token (bearer
+	// header), not by session: the caller is the desktop overlay app sending
+	// a sanitized diagnostics log. Rate limited per device; bounded retention.
+	e.POST(apilib.PostOverlayDiagnostics, overlay.NewPostDiagnosticsEndpoint(svc, overlayRelay))
 
 	botAuth := nivekmiddleware.NewHMACMiddleware("BOT_API_HMAC_KEY")
 	e.GET(apilib.GetActiveChannels, bot.NewGetActiveChannelsEndpoint(svc), botAuth)

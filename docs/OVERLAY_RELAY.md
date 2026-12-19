@@ -51,6 +51,7 @@ expects an acknowledgement within seconds.
 | `GET /api/overlay/device` | Session | List devices + live connection state |
 | `POST /api/overlay/device` | Session + CSRF | Mint a device token (replaces any prior one) |
 | `DELETE /api/overlay/device/:id` | Session + CSRF | Revoke a device token |
+| `POST /api/overlay/diagnostics` | Device token as `Authorization: Bearer` | Sanitized diagnostics log upload ([contract](OVERLAY_DIAGNOSTICS.md)) |
 
 `/api/overlay/eventsub` must stay outside the JWT middleware and the
 credentialed CORS policy: Twitch authenticates by signing the message, not by
