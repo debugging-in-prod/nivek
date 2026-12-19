@@ -45,6 +45,17 @@ func TestSanitize(t *testing.T) {
 		{"quoted value with spaces", `password="hunter 2" host=localhost`, `password="[REDACTED]" host=localhost`},
 		{"single quoted value with spaces", "secret: 'my secret value' next", "secret: '[REDACTED]' next"},
 		{"quoted value with escaped quote", `{"password": "a \"b\" c", "n": 1}`, `{"password": "[REDACTED]", "n": 1}`},
+		{"unterminated double quote", `password="hunter 2`, `password="[REDACTED]`},
+		{"unterminated double quote trailing spaces", `password="hunter 2  `, `password="[REDACTED]`},
+		{"unterminated single quote", "secret: 'my secret value", "secret: '[REDACTED]"},
+		{"unterminated json value", `{"refresh_token": "r3f r3sh`, `{"refresh_token": "[REDACTED]`},
+		{"unterminated quote ends at newline", "password=\"hunter 2\nnext line ok", "password=\"[REDACTED]\nnext line ok"},
+		{"unterminated single quote ends at crlf", "pwd='a b c\r\nok", "pwd='[REDACTED]\r\nok"},
+		{"unterminated quote with escaped quote", `password="a \"b c`, `password="[REDACTED]`},
+		{"unterminated quote trailing backslash", `password="a b\`, `password="[REDACTED]`},
+		{"closed then unterminated", `password="a b" token="c d`, `password="[REDACTED]" token="[REDACTED]`},
+		{"lone opening quote untouched", `password="`, `password="`},
+		{"unterminated quote non-secret key", `note="hello world`, `note="hello world`},
 		{"nul removed", "a\x00b", "ab"},
 		{"invalid utf8 replaced", "a\xffb", "a\uFFFDb"},
 	}
@@ -62,7 +73,7 @@ func TestSanitize(t *testing.T) {
 }
 
 func TestSanitizeLeavesNoSecrets(t *testing.T) {
-	secrets := []string{"rsov_SECRETdevice", "oauth:SECRETirc", "SECRETbearer", "SECRETpw", "SECRETcs", "SECRETsession", "SECRETsk", "SECRET words"}
+	secrets := []string{"rsov_SECRETdevice", "oauth:SECRETirc", "SECRETbearer", "SECRETpw", "SECRETcs", "SECRETsession", "SECRETsk", "SECRET words", "SECRET tail", "SECRET single"}
 	in := strings.Join([]string{
 		"[relay] hello rsov_SECRETdevice",
 		"[irc] PASS oauth:SECRETirc",
@@ -72,6 +83,8 @@ func TestSanitizeLeavesNoSecrets(t *testing.T) {
 		"[http] Cookie: a=1; nivek_session=SECRETsession",
 		"[obs] stream live_42_SECRETsk",
 		`[obs] password="SECRET words"`,
+		`[obs] password="unterminated SECRET tail`,
+		"[obs] secret='unterminated SECRET single",
 	}, "\n")
 	out := Sanitize(in)
 	for _, s := range secrets {
@@ -79,7 +92,7 @@ func TestSanitizeLeavesNoSecrets(t *testing.T) {
 			t.Errorf("sanitized output still contains %q:\n%s", s, out)
 		}
 	}
-	if got := strings.Count(out, "\n"); got != 7 {
-		t.Errorf("line structure changed: %d newlines, want 7", got)
+	if got := strings.Count(out, "\n"); got != 9 {
+		t.Errorf("line structure changed: %d newlines, want 9", got)
 	}
 }

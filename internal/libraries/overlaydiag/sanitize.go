@@ -42,6 +42,12 @@ var redactions = []struct {
 	// to the closing quote, spaces and escaped quotes included.
 	{regexp.MustCompile(secretKey + `(["']?\s*[:=]\s*")(?:[^"\\\r\n]|\\.)+"`), "${1}${2}" + Redacted + `"`},
 	{regexp.MustCompile(secretKey + `(["']?\s*[:=]\s*')(?:[^'\\\r\n]|\\.)+'`), "${1}${2}" + Redacted + `'`},
+	// Secret key with an opening quote but no closing quote before the end of
+	// the line (truncated or malformed): redact from the quote to the end of
+	// the line, so a value with spaces isn't left partly visible. Runs after
+	// the closed-quote rules, which already consumed every terminated value.
+	{regexp.MustCompile(`(?m)` + secretKey + `(["']?\s*[:=]\s*")(?:[^"\\\r\n]|\\[^\r\n])+\\?(\r?)$`), "${1}${2}" + Redacted + "${3}"},
+	{regexp.MustCompile(`(?m)` + secretKey + `(["']?\s*[:=]\s*')(?:[^'\\\r\n]|\\[^\r\n])+\\?(\r?)$`), "${1}${2}" + Redacted + "${3}"},
 	// Cookie / Set-Cookie with an unquoted value: the value holds several
 	// ";"-separated pairs and attributes, so redact to the end of the line.
 	{regexp.MustCompile(cookieKey + `(["']?\s*[:=]\s*)[^\s"'][^\r\n]*`), "${1}${2}" + Redacted},
