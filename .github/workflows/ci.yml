@@ -61,7 +61,7 @@ jobs:
         with:
           node-version: 22
       - name: Panel tests
-        run: node --test scripts/twitch-extension/panel_confirm.test.mjs
+        run: node --test scripts/twitch-extension/*.test.mjs
 
   # Incident #172: prod-apply SQL is hand-run against prod. Prove every schema
   # file applies cleanly on a fresh database built from init.sql, and that each

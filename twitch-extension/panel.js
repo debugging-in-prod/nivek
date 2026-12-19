@@ -13,6 +13,15 @@
  *
  * Every product click calls useBits straight away.
  *
+ * Bits goal: above the products the panel shows the channel's group Bits goal
+ * (title, current/target, progress bar, unlocked state, top contributors)
+ * from GET /api/overlay/extension/goal, authenticated by the same identity
+ * token. The backend takes the channel from that token, never from the
+ * request. The section stays hidden when there is no goal (or the request
+ * fails before one was ever shown). It refreshes on load, right after a Bits
+ * receipt is accepted (and once more after the backend's short cache), and
+ * every GOAL_POLL_MS while the panel is visible.
+ *
  * Extension copy must follow Twitch's Bits wording rules: say "use Bits",
  * never buy / spend / purchase / donate / cheering.
  *
@@ -23,6 +32,12 @@
   "use strict";
 
   var EBS_URL = "https://peanutbudderbot.com/api/overlay/extension";
+  var GOAL_URL = EBS_URL + "/goal";
+  // How often an open, visible panel re-reads the goal.
+  var GOAL_POLL_MS = 30000;
+  // The backend caches a channel's goal for 5s; a second read this long after
+  // a Bits receipt is sure to include it.
+  var GOAL_AFTER_BITS_MS = 6000;
 
   var twitch = window.Twitch ? window.Twitch.ext : null;
   var authToken = null;
@@ -33,6 +48,9 @@
 
   var productsEl = document.getElementById("products");
   var statusEl = document.getElementById("status");
+  var goalEl = document.getElementById("goal");
+  var goalLoading = false;
+  var goalPollStarted = false;
 
   function setStatus(msg) {
     statusEl.textContent = msg || "";
@@ -47,6 +65,8 @@
     authToken = auth.token;
     channelId = auth.channelId;
     loadProducts();
+    loadGoal();
+    startGoalPoll();
   });
 
   // Some viewers can't use Bits (not logged in, unsupported client). Reflect it
@@ -144,6 +164,9 @@
       .then(function (res) {
         if (res.ok) {
           setStatus("Sent! Watch the stream.");
+          // The Bits counted toward the goal before the backend answered.
+          loadGoal();
+          setTimeout(loadGoal, GOAL_AFTER_BITS_MS);
         } else {
           setStatus("Something went wrong (" + res.status + ").");
         }
@@ -155,5 +178,104 @@
       .finally(function () {
         setButtonsDisabled(false);
       });
+  }
+
+  // ---- Bits goal -----------------------------------------------------------
+
+  function startGoalPoll() {
+    if (goalPollStarted || !goalEl) return;
+    goalPollStarted = true;
+    setInterval(function () {
+      if (document.hidden) return;
+      loadGoal();
+    }, GOAL_POLL_MS);
+  }
+
+  function loadGoal() {
+    if (!goalEl || !authToken || goalLoading) return;
+    goalLoading = true;
+    fetch(GOAL_URL, {
+      method: "GET",
+      headers: { Authorization: "Bearer " + authToken },
+    })
+      .then(function (res) {
+        if (!res.ok) throw new Error("goal request failed (" + res.status + ")");
+        return res.json();
+      })
+      .then(function (body) {
+        renderGoal(body && body.goal ? body.goal : null, body && body.top ? body.top : []);
+      })
+      .catch(function (err) {
+        // Keep whatever is shown; a goal never shown stays hidden.
+        if (window.console) console.error("load goal failed", err);
+      })
+      .finally(function () {
+        goalLoading = false;
+      });
+  }
+
+  // formatBits renders a whole number with thousands separators, without
+  // relying on the viewer's locale support.
+  function formatBits(n) {
+    var v = Math.max(0, Math.floor(Number(n) || 0));
+    return String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  function goalPercent(current, target) {
+    if (!(target > 0)) return 0;
+    var pct = Math.floor((current / target) * 100);
+    return Math.max(0, Math.min(100, pct));
+  }
+
+  function el(tag, className, text) {
+    var e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function renderGoal(goal, top) {
+    goalEl.innerHTML = "";
+    if (!goal || !goal.title) {
+      goalEl.hidden = true;
+      return;
+    }
+    var unlocked = goal.status === "unlocked";
+    var current = Number(goal.current) || 0;
+    var target = Number(goal.target) || 0;
+    var pct = unlocked ? 100 : goalPercent(current, target);
+
+    goalEl.className = unlocked ? "goal unlocked" : "goal";
+
+    var head = el("div", "goal-head");
+    head.appendChild(el("span", "goal-title", goal.title));
+    head.appendChild(el("span", "goal-amount", formatBits(current) + " / " + formatBits(target) + " Bits"));
+    goalEl.appendChild(head);
+
+    var bar = el("div", "goal-bar");
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", "Bits goal progress");
+    bar.setAttribute("aria-valuemin", "0");
+    bar.setAttribute("aria-valuemax", "100");
+    bar.setAttribute("aria-valuenow", String(pct));
+    var fill = el("div", "goal-fill");
+    fill.style.width = pct + "%";
+    bar.appendChild(fill);
+    goalEl.appendChild(bar);
+
+    goalEl.appendChild(el("p", "goal-state", unlocked ? "Goal unlocked!" : pct + "% of the goal"));
+
+    var names = [];
+    for (var i = 0; i < top.length; i++) {
+      var c = top[i];
+      if (!c) continue;
+      var name = c.anonymous ? "Anonymous" : c.name;
+      if (!name) continue;
+      names.push(name + " " + formatBits(c.bits));
+    }
+    if (names.length > 0) {
+      goalEl.appendChild(el("p", "goal-top", "Top: " + names.join(", ")));
+    }
+    goalEl.hidden = false;
   }
 })();

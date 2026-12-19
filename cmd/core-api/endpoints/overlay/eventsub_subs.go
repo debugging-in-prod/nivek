@@ -17,7 +17,8 @@ import (
 
 const (
 	// overlayBackgroundTTL bounds a fire-and-forget subscribe/unsubscribe kicked
-	// off from a device mint/revoke, so it can never outlive the request by much.
+	// off from a device mint/revoke or settings save (runSubscriptionJob),
+	// counted from when it holds the broadcaster's subscription lock.
 	overlayBackgroundTTL = 20 * time.Second
 	// reconcileTimeout bounds the whole boot-time reconcile pass.
 	reconcileTimeout = 2 * time.Minute
@@ -57,17 +58,41 @@ func newOverlayEventSubClient(cfg coreconfig.CoreAPIConfig) (twitcheventsub.Twit
 	})
 }
 
-// runOverlayBackground runs fn detached from the request with a bounded context
-// and panic recovery. Mirrors the auth package's runBackground; kept local so
-// this feature does not reach into that package.
-func runOverlayBackground(logger *logrus.Logger, name string, fn func(context.Context)) {
-	ctx, cancel := context.WithTimeout(context.Background(), overlayBackgroundTTL)
-	defer cancel()
+// NewSubscriptionLocks returns the per-broadcaster lock that serialises every
+// change to one broadcaster's overlay EventSub subscriptions made in response
+// to a request: subscribe on device mint, unsubscribe on device revoke, and the
+// currency-settings redemption sync. routes/register.go builds one and passes
+// the same instance to all three.
+//
+// Without it, two of those jobs for the same broadcaster could interleave and
+// drop a subscription that is still needed: a revoke decides to delete the
+// redemption subscription (channel points off), a settings save turning
+// channel points on runs its create in between (409, already exists), and the
+// revoke's delete then removes it. Each job reads the device and settings
+// state inside the lock, after the DB write that triggered it, and re-checks
+// it right before deleting, so whichever job runs last converges on the
+// latest state.
+//
+// In-process only, like overlayrelay.KeyedMutex itself (single core-api).
+func NewSubscriptionLocks() *overlayrelay.KeyedMutex {
+	return overlayrelay.NewKeyedMutex()
+}
+
+// runSubscriptionJob runs fn detached from the request, holding twitchID's
+// subscription lock, with panic recovery. The bounded context
+// (overlayBackgroundTTL) starts once the lock is held, so time spent waiting
+// behind another job for the same broadcaster never eats into this job's
+// Twitch calls.
+func runSubscriptionJob(logger logrus.FieldLogger, name string, locks *overlayrelay.KeyedMutex, twitchID string, fn func(context.Context)) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			logger.Errorf("%s panic: %v", name, recovered)
 		}
 	}()
+	unlock := locks.Lock(twitchID)
+	defer unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), overlayBackgroundTTL)
+	defer cancel()
 	fn(ctx)
 }
 
@@ -105,46 +130,49 @@ func createOverlaySub(ctx context.Context, client twitcheventsub.TwitchEventSubC
 	}
 }
 
-// subscribeOverlayWebhooks ensures the cheer + redemption subscriptions exist for
-// one broadcaster on the overlay callback. Idempotent (409 = already exists).
-func subscribeOverlayWebhooks(ctx context.Context, cfg coreconfig.CoreAPIConfig, twitchID string, logger *logrus.Logger) {
-	if !overlayConfigured(cfg) {
-		return
-	}
-	client, err := newOverlayEventSubClient(cfg)
-	if err != nil {
-		logger.Errorf("overlay eventsub: create client: %s", err.Error())
-		return
-	}
+// subscribeOverlayWebhooks ensures every overlay subscription (cheer,
+// redemption, power-up) exists for one broadcaster on the overlay callback.
+// Idempotent (409 = already exists). Callers hold the broadcaster's
+// subscription lock (runSubscriptionJob).
+func subscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.TwitchEventSubClient, twitchID string, logger logrus.FieldLogger) {
 	for _, subType := range overlaySubTypes {
 		createOverlaySub(ctx, client, subType, twitchID, logger)
 	}
 }
 
-// unsubscribeOverlayWebhooks deletes the overlay cheer/redemption subscriptions
-// for one broadcaster. The callback + type filter guarantees it never touches the
-// bot's stream/chat subscriptions, which share the app but use a different
-// callback. DeleteEventSubSubscription is idempotent.
+// unsubscribeOverlayWebhooks deletes the overlay subscriptions a broadcaster no
+// longer needs after their last device was revoked. The callback + type filter
+// guarantees it never touches the bot's stream/chat subscriptions, which share
+// the app but use a different callback. DeleteEventSubSubscription is
+// idempotent. Callers hold the broadcaster's subscription lock
+// (runSubscriptionJob).
 //
-// keepRedemption leaves the channel-point redemption subscription in place: the
-// broadcaster still buys coins with channel points (channel_points_reward_id is
-// set), which needs that subscription with or without an overlay device.
-func unsubscribeOverlayWebhooks(ctx context.Context, cfg coreconfig.CoreAPIConfig, twitchID string, keepRedemption bool, logger *logrus.Logger) {
-	if !overlayConfigured(cfg) {
-		return
-	}
-	client, err := newOverlayEventSubClient(cfg)
-	if err != nil {
-		logger.Errorf("overlay eventsub: create client: %s", err.Error())
-		return
-	}
+// The device and channel-points state is re-checked after listing, right
+// before deleting, not taken from the revoke request: a device minted or a
+// settings save made since then must win. A broadcaster with an active device
+// again (or a failed device lookup) keeps everything. The redemption
+// subscription stays when the broadcaster buys coins with channel points
+// (keepRedemptionSubscription), which needs it with or without a device.
+func unsubscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, devices deviceChecker, rewards rewardChannels, logger logrus.FieldLogger) {
 	subs, err := client.ListEventSubSubscriptions(ctx)
 	if err != nil {
 		logger.Errorf("overlay eventsub: list for unsubscribe twitch_id=%s: %v", twitchID, err)
 		return
 	}
+
+	hasDevice, err := devices.HasActiveDevice(twitchID)
+	if err != nil {
+		logger.Warnf("overlay unsubscribe: device lookup for %s failed, subscriptions unchanged: %v", twitchID, err)
+		return
+	}
+	if hasDevice {
+		logger.Infof("overlay unsubscribe: %s has an active device again, subscriptions kept", twitchID)
+		return
+	}
+	keepRedemption := keepRedemptionSubscription(ctx, rewards, twitchID, logger)
+
 	for _, sub := range subs {
-		if !isOverlaySub(sub, cfg.OverlayEventSubCallbackURL) || sub.Condition.BroadcasterUserID != twitchID {
+		if !isOverlaySub(sub, overlayCallback) || sub.Condition.BroadcasterUserID != twitchID {
 			continue
 		}
 		if keepRedemption && sub.Type == overlayrelay.SubTypeRedemption {
@@ -333,14 +361,14 @@ type deviceChecker interface {
 // broadcaster granted channel:read:redemptions at sign-in (requested since the
 // overlay relay shipped). A 403 is logged and the broadcaster must sign in
 // again; the boot-time reconcile retries.
-func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay.Service) func(channelTwitchID string) {
+func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay.Service, subLocks *overlayrelay.KeyedMutex) func(channelTwitchID string) {
 	rewards := slots.NewChannelPointsService(svc)
 	return func(channelTwitchID string) {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
 		if !ok || !overlayConfigured(cfg) || strings.TrimSpace(channelTwitchID) == "" {
 			return
 		}
-		go runOverlayBackground(svc.Logger(), "channel points subscription sync", func(ctx context.Context) {
+		go runSubscriptionJob(svc.Logger(), "channel points subscription sync", subLocks, channelTwitchID, func(ctx context.Context) {
 			client, err := newOverlayEventSubClient(cfg)
 			if err != nil {
 				svc.Logger().Errorf("channel points eventsub: create client: %v", err)
@@ -352,9 +380,13 @@ func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay
 }
 
 // syncRedemptionSubscription is the testable body of the settings-save hook.
-// A failed settings or device lookup changes nothing: a missing subscription
-// is created by the next save or boot reconcile, and an unneeded one only
-// delivers redemptions that credit nothing.
+// Callers hold the broadcaster's subscription lock (runSubscriptionJob), so it
+// never interleaves with a device mint's subscribe or a revoke's unsubscribe.
+// When channel points are off, the settings and device state are re-checked
+// after listing, right before deleting. A failed settings or device lookup
+// changes nothing: a missing subscription is created by the next save or boot
+// reconcile, and an unneeded one only delivers redemptions that credit
+// nothing.
 func syncRedemptionSubscription(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, rewards rewardChannels, devices deviceChecker, logger logrus.FieldLogger) {
 	configured, err := rewards.RewardConfigured(ctx, twitchID)
 	if err != nil {
@@ -366,7 +398,24 @@ func syncRedemptionSubscription(ctx context.Context, client twitcheventsub.Twitc
 		return
 	}
 
-	// Off: the overlay still needs the subscription if a device is active.
+	subs, err := client.ListEventSubSubscriptions(ctx)
+	if err != nil {
+		logger.Errorf("channel points eventsub: list for %s: %v", twitchID, err)
+		return
+	}
+	var ours []twitcheventsub.EventSubSubscription
+	for _, sub := range subs {
+		if isOverlaySub(sub, overlayCallback) && sub.Type == overlayrelay.SubTypeRedemption && sub.Condition.BroadcasterUserID == twitchID {
+			ours = append(ours, sub)
+		}
+	}
+	if len(ours) == 0 {
+		return
+	}
+
+	// Re-check right before deleting. Off: the overlay still needs the
+	// subscription if a device is active, and channel points may have been
+	// turned back on since the first read.
 	hasDevice, err := devices.HasActiveDevice(twitchID)
 	if err != nil {
 		logger.Warnf("channel points eventsub: device lookup for %s failed, subscription unchanged: %v", twitchID, err)
@@ -375,15 +424,13 @@ func syncRedemptionSubscription(ctx context.Context, client twitcheventsub.Twitc
 	if hasDevice {
 		return
 	}
-	subs, err := client.ListEventSubSubscriptions(ctx)
-	if err != nil {
-		logger.Errorf("channel points eventsub: list for %s: %v", twitchID, err)
+	if configured, err = rewards.RewardConfigured(ctx, twitchID); err != nil || configured {
+		if err != nil {
+			logger.Warnf("channel points eventsub: settings re-check for %s failed, subscription unchanged: %v", twitchID, err)
+		}
 		return
 	}
-	for _, sub := range subs {
-		if !isOverlaySub(sub, overlayCallback) || sub.Type != overlayrelay.SubTypeRedemption || sub.Condition.BroadcasterUserID != twitchID {
-			continue
-		}
+	for _, sub := range ours {
 		if err := client.DeleteEventSubSubscription(ctx, sub.ID); err != nil {
 			logger.Errorf("channel points eventsub: delete %s twitch_id=%s: %v", sub.ID, twitchID, err)
 		} else {

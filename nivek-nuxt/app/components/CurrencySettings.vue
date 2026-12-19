@@ -188,6 +188,9 @@ onMounted(() => {
             >Gross win<template v-if="multiplier"> ({{ multiplier }} the bet)</template>; custom
             bets pay in proportion.</small
           >
+          <small v-if="draft.slots_payout === 0" class="meta warn" role="note"
+            >Payout is 0: a winning spin credits nothing.</small
+          >
         </div>
       </div>
 
@@ -285,6 +288,11 @@ form {
 .meta {
   font-size: 0.8rem;
   opacity: 0.6;
+}
+.meta.warn {
+  display: block;
+  opacity: 1;
+  color: var(--nv-c-error-light);
 }
 .actions {
   display: flex;

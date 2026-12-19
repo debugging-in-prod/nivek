@@ -61,6 +61,13 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   settings or wait for the next core-api restart). No schema change, no new
   env var, no bot change. Off entirely when the overlay EventSub
   secret/callback are unset.
+- Subscription lock (#310 follow-up): subscribe on device mint, unsubscribe
+  on device revoke and the settings-save redemption sync now run one at a
+  time per broadcaster (a shared in-process lock, `overlay.NewSubscriptionLocks`),
+  read the device and channel-points state inside the lock, and re-check it
+  right before any delete. A settings save racing a mint or revoke can no
+  longer delete a redemption subscription that is still needed. The boot-time
+  reconcile is unchanged (not under the lock).
 - Settings hardening: a `channel_currency_settings` row edited by hand outside
   the dashboard's save bounds is applied and shown clamped to them (odds capped
   at 1,000,000, points per coin at 10^9, control characters in the unit name
@@ -96,6 +103,8 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   NULL) or up to 64 of `[A-Za-z0-9_-]`, points per coin 1-10^9. A saved value
   applies to the next `!slots` / `!roulette` / redemption. Nothing posts to
   chat. No SQL, no bot change; core-api + web deploy only.
+  The panel warns under the payout field when it is 0 (a win then credits
+  nothing); 0 stays a valid value.
 
 **Follow-ups:**
 
@@ -211,8 +220,26 @@ purchase in the channel adds to it, and the goal unlocks once at the target.
   concept; mods keep `!goal`). Show/create/cancel logic moved into
   `overlayrelay.GoalManager`, called by both these endpoints and `/bot/goal`,
   so the validation and the overlay `goal` frame are identical. Nothing posts
-  to chat. No SQL, no bot change; core-api + web deploy only. The Twitch
-  Extension panel display is separate.
+  to chat. No SQL, no bot change; core-api + web deploy only.
+- B7 / Task 3 (done): the **Twitch Extension panel** shows the goal above the
+  Bits products: title, current/target Bits, a progress bar, the unlocked
+  state and the top 3 contributors (display names only; `Anonymous` for the
+  pool), hidden when there is no goal. core-api
+  `GET /overlay/extension/goal` returns the same answer as `!goal` and
+  `GET /goal` (active goal + top 3, else a goal unlocked in the last
+  10 minutes with an empty top list, else `{"goal": null, "top": []}`),
+  trimmed to `title`, `target`, `current`, `status`, `unlocked_at` and
+  `top[].name/bits/anonymous` (no ids, no effect key). Authenticated by the
+  viewer's Extension identity token (`Authorization: Bearer`, verified with
+  `OVERLAY_EXTENSION_SECRET` like the Bits receipt endpoint; logged-out
+  viewers work); the channel is the token's `channel_id`, never a request
+  parameter. 401 without a bearer, 403 for a bad token, 503 when the
+  extension isn't configured. Cached 5 s per channel so every open panel costs
+  at most one goal lookup per channel per 5 s. The panel loads it on
+  authorize, right after an accepted Bits receipt (and again 6 s later, past
+  the cache), and every 30 s while visible. No SQL, no schema change, no bot
+  change; core-api deploy, then upload the new `twitch-extension/` files as a
+  new extension version (same allowlisted domain, so no console URL change).
 
 ## Parked ideas
 
