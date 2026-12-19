@@ -40,6 +40,8 @@ export const API_ROUTES = {
     GetGoal: '/goal',
     PostGoal: '/goal',
     DeleteGoal: '/goal',
+    GetCurrencySettings: '/currency/settings',
+    PutCurrencySettings: '/currency/settings',
   },
 } as const
 
@@ -59,3 +61,14 @@ export const MAX_COOLDOWN = 3600
 export const GOAL_MAX_TARGET = 1_000_000_000
 export const GOAL_MAX_EFFECT_LEN = 64
 export const GOAL_MAX_TITLE_LEN = 100
+
+// Currency & Slots settings limits. Mirror `MaxUnitNameLen`, `MaxAmount`,
+// `MinOdds`, `MaxOdds`, `MaxRewardIDLen` and `MaxChannelPointsPerCoin` in
+// internal/libraries/slots (const.go, channel_settings.go); the server
+// enforces them.
+export const CURRENCY_MAX_UNIT_NAME_LEN = 32
+export const CURRENCY_MAX_AMOUNT = 1_000_000_000_000
+export const CURRENCY_MIN_ODDS = 2
+export const CURRENCY_MAX_ODDS = 1_000_000
+export const CURRENCY_MAX_REWARD_ID_LEN = 64
+export const CURRENCY_MAX_POINTS_PER_COIN = 1_000_000_000

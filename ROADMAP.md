@@ -32,7 +32,8 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   (the balance that changed least recently first, then chatter id). Read-only.
 - Channel points buy coins (opt-in per channel). A streamer names one of their
   channel point rewards in `channel_currency_settings.channel_points_reward_id`
-  (set by SQL; NULL or blank means off). Redeeming exactly that reward credits
+  (set from the dashboard panel or by SQL; NULL or blank means off).
+  Redeeming exactly that reward credits
   `floor(reward cost / channel_points_per_coin)` coins (default 100 points = 1
   coin; the remainder is discarded, and a reward cheaper than the rate credits
   nothing). Only `unfulfilled`/`fulfilled` redemptions count. Each redemption
@@ -57,13 +58,24 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   ([contract](docs/OVERLAY_RELAY.md#roulette)). Seed row:
   `database/prod-apply-roulette-commands.sql`, after the deploy.
 - Deploy order: [docs/deploy-runbook.md](docs/deploy-runbook.md#feature-rollout-slots--bonus-currency).
+- Settings dashboard UI: a **Currency & Slots** panel in the Nuxt dashboard
+  shows and saves every `channel_currency_settings` field (unit name, start
+  balance, default bet, 1-in-N odds, payout, slots on/off, channel points
+  reward id and points per coin). core-api `GET /currency/settings` (the
+  defaults with `"configured": false` when there is no row) and
+  `PUT /currency/settings` (replaces the whole row with one
+  `INSERT ... ON CONFLICT DO UPDATE`), session auth, the channel is always the
+  session user's linked Twitch id (broadcaster only). Validated server-side
+  (`slots.NormalizeChannelSettingsRequest`, 400 with a message): name 1-32
+  characters after trimming and control-character cleanup, start 0-10^12,
+  bet 1-10^12, odds 2-1,000,000, payout 0-10^12, reward id blank (= off, stored
+  NULL) or up to 64 of `[A-Za-z0-9_-]`, points per coin 1-10^9. A saved value
+  applies to the next `!slots` / `!roulette` / redemption. Nothing posts to
+  chat. No SQL, no bot change; core-api + web deploy only.
 
 **Follow-ups:**
 
 - Overlay slot animation (separate overlay PR, consumes the `slots` payload).
-- Settings dashboard UI for `channel_currency_settings` (unit name, amounts,
-  odds, enable/disable, channel points reward and rate). Today the settings
-  are table-only.
 - Channel points without an overlay device: redemptions currently arrive only
   through the overlay's EventSub subscription.
 

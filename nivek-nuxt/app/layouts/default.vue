@@ -90,6 +90,14 @@ const showCommandNav = computed(() => !!auth.user && route.path === '/')
         <button
           type="button"
           class="dash-cmd"
+          :class="{ active: activePanel === 'currency' }"
+          @click="togglePanel('currency')"
+        >
+          Currency &amp; Slots
+        </button>
+        <button
+          type="button"
+          class="dash-cmd"
           :class="{ active: activePanel === 'customcmd' }"
           @click="togglePanel('customcmd')"
         >

@@ -7,6 +7,7 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/bot"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/channelcmd"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/commands"
+	currencyEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/currency"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/dad"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/df"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/fishing"
@@ -104,6 +105,11 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.GET(apilib.GetGoal, goalEp.NewGetGoalEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), authenticated)
 	e.POST(apilib.PostGoal, goalEp.NewCreateGoalEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), authenticated)
 	e.DELETE(apilib.DeleteGoal, goalEp.NewCancelGoalEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), authenticated)
+
+	// Dashboard Currency & Slots settings: the session broadcaster's own
+	// channel_currency_settings row only. Never posts to chat.
+	e.GET(apilib.GetCurrencySettings, currencyEp.NewGetSettingsEndpoint(svc), authenticated)
+	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc), authenticated)
 
 	// Public DF dashboard and HMAC-authenticated ingest.
 	e.GET(apilib.GetDFSnapshot, df.NewGetSnapshotEndpoint(svc))
