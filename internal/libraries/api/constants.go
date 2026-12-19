@@ -75,8 +75,11 @@ const (
 	// Overlay relay. The webhook is public (Twitch signs it); the device routes
 	// are dashboard-session authenticated; connect authenticates with a device
 	// token in the websocket handshake.
-	PostOverlayEventSub     = "/overlay/eventsub"
-	PostOverlayExtension    = "/overlay/extension"
+	PostOverlayEventSub  = "/overlay/eventsub"
+	PostOverlayExtension = "/overlay/extension"
+	// Read-only Bits goal for the Twitch Extension panel, authenticated by the
+	// viewer's Extension identity token (the channel comes from that token).
+	GetOverlayExtensionGoal = "/overlay/extension/goal"
 	GetOverlayConnect       = "/overlay/connect"
 	GetOverlayDevices       = "/overlay/device"
 	PostCreateOverlayDevice = "/overlay/device"

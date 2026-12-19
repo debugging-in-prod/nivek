@@ -40,7 +40,11 @@ type deviceView struct {
 // broadcaster. Minting replaces: it revokes any prior active token (one live
 // overlay per streamer), so any overlay still connected on the old token is now
 // using a revoked one and is dropped here, as revoke does.
-func NewCreateDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry) echo.HandlerFunc {
+//
+// subLocks is the shared per-broadcaster subscription lock
+// (NewSubscriptionLocks); routes/register.go passes the same instance to
+// mint, revoke and the currency-settings sync.
+func NewCreateDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, subLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		account, err := utilities.GetUserFromContext(c, svc.Logger())
 		if err != nil {
@@ -74,12 +78,19 @@ func NewCreateDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service,
 		// Minting a token means this broadcaster now runs the overlay, so ensure
 		// their cheer/redemption subscriptions exist. Fire-and-forget: a
 		// subscription failure (or a broadcaster on the old scope set) must never
-		// fail the mint.
+		// fail the mint. Runs under the broadcaster's subscription lock, after
+		// the device row is written, so a concurrent revoke or settings save
+		// cannot delete what this creates.
 		if account.TwitchID != nil && *account.TwitchID != "" {
 			if cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig); ok && overlayConfigured(cfg) {
 				twitchID := *account.TwitchID
-				go runOverlayBackground(svc.Logger(), "overlay subscribe on mint", func(ctx context.Context) {
-					subscribeOverlayWebhooks(ctx, cfg, twitchID, svc.Logger())
+				go runSubscriptionJob(svc.Logger(), "overlay subscribe on mint", subLocks, twitchID, func(ctx context.Context) {
+					client, err := newOverlayEventSubClient(cfg)
+					if err != nil {
+						svc.Logger().Errorf("overlay eventsub: create client: %v", err)
+						return
+					}
+					subscribeOverlayWebhooks(ctx, client, twitchID, svc.Logger())
 				})
 			}
 		}
@@ -117,7 +128,9 @@ func NewListDevicesEndpoint(svc nivek.NivekService, relay overlayrelay.Service, 
 }
 
 // NewRevokeDeviceEndpoint revokes one of the signed-in broadcaster's devices.
-func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry) echo.HandlerFunc {
+// subLocks is the shared per-broadcaster subscription lock (see
+// NewCreateDeviceEndpoint).
+func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, subLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
 	rewards := slots.NewChannelPointsService(svc)
 	return func(c echo.Context) error {
 		account, err := utilities.GetUserFromContext(c, svc.Logger())
@@ -151,14 +164,21 @@ func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service,
 		// cleanup must never fail the revoke. The redemption subscription stays
 		// when the broadcaster buys coins with channel points (or when that
 		// lookup fails: an extra subscription credits nothing, a missing one
-		// loses credits until the next reconcile).
+		// loses credits until the next reconcile). Runs under the broadcaster's
+		// subscription lock and re-checks devices and settings right before
+		// deleting (unsubscribeOverlayWebhooks), so a device minted or a
+		// settings save made meanwhile keeps what it needs.
 		if account.TwitchID != nil && *account.TwitchID != "" {
 			if cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig); ok && overlayConfigured(cfg) {
 				if remaining, listErr := relay.ListDevices(account.Id); listErr == nil && len(remaining) == 0 {
 					twitchID := *account.TwitchID
-					go runOverlayBackground(svc.Logger(), "overlay unsubscribe on revoke", func(ctx context.Context) {
-						keepRedemption := keepRedemptionSubscription(ctx, rewards, twitchID, svc.Logger())
-						unsubscribeOverlayWebhooks(ctx, cfg, twitchID, keepRedemption, svc.Logger())
+					go runSubscriptionJob(svc.Logger(), "overlay unsubscribe on revoke", subLocks, twitchID, func(ctx context.Context) {
+						client, err := newOverlayEventSubClient(cfg)
+						if err != nil {
+							svc.Logger().Errorf("overlay eventsub: create client: %v", err)
+							return
+						}
+						unsubscribeOverlayWebhooks(ctx, client, cfg.OverlayEventSubCallbackURL, twitchID, relay, rewards, svc.Logger())
 					})
 				}
 			}

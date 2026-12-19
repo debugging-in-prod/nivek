@@ -56,3 +56,57 @@ button.product .cost {
 }
 
 .status { color: var(--muted); margin: 12px 0 0; min-height: 1.2em; font-size: 12px; }
+
+[hidden] { display: none !important; }
+
+.goal {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #26262c;
+}
+
+.goal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 600;
+}
+
+.goal-title { overflow-wrap: anywhere; }
+
+.goal-amount {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.goal-bar {
+  height: 8px;
+  margin: 8px 0 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.goal-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.4s ease;
+}
+
+.goal.unlocked .goal-fill { background: #00c7ac; }
+
+.goal-state,
+.goal-top {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.goal.unlocked .goal-state { color: #00c7ac; font-weight: 600; }
+
+.goal-top { margin-top: 2px; overflow-wrap: anywhere; }

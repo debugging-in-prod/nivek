@@ -37,6 +37,11 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// producer would let two of them push seq N+1 before seq N for the same
 	// broadcaster, and the overlay's cursor would then skip seq N.
 	overlayIngestLocks := overlayrelay.NewKeyedMutex()
+	// One per-broadcaster lock for every request-driven change to a
+	// broadcaster's overlay EventSub subscriptions (device mint, device revoke,
+	// currency-settings redemption sync), so they cannot interleave and drop a
+	// subscription that is still needed.
+	overlaySubLocks := overlay.NewSubscriptionLocks()
 
 	e.GET(apilib.HelloWorld, endpoints.NewIndexEndpoint(svc))
 
@@ -82,8 +87,8 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.DELETE(apilib.DeletePromo, promoEp.NewDeletePromoEndpoint(svc), authenticated)
 
 	e.GET(apilib.GetOverlayDevices, overlay.NewListDevicesEndpoint(svc, overlayRelay, overlayRegistry), authenticated)
-	e.POST(apilib.PostCreateOverlayDevice, overlay.NewCreateDeviceEndpoint(svc, overlayRelay, overlayRegistry), authenticated)
-	e.DELETE(apilib.DeleteOverlayDevice, overlay.NewRevokeDeviceEndpoint(svc, overlayRelay, overlayRegistry), authenticated)
+	e.POST(apilib.PostCreateOverlayDevice, overlay.NewCreateDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks), authenticated)
+	e.DELETE(apilib.DeleteOverlayDevice, overlay.NewRevokeDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks), authenticated)
 	e.GET(apilib.GetOverlayDownload, overlay.NewDownloadEndpoint(svc), authenticated)
 
 	e.GET(apilib.GetChannelCustomCommands, channelcmd.NewListCustomEndpoint(svc), authenticated)
@@ -111,7 +116,7 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.GET(apilib.GetCurrencySettings, currencyEp.NewGetSettingsEndpoint(svc), authenticated)
 	// A save also syncs the channel's redemption EventSub subscription
 	// (channel points buy coins without an overlay device), in the background.
-	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc, overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay)), authenticated)
+	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc, overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay, overlaySubLocks)), authenticated)
 
 	// Public DF dashboard and HMAC-authenticated ingest.
 	e.GET(apilib.GetDFSnapshot, df.NewGetSnapshotEndpoint(svc))
@@ -125,6 +130,10 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// receipt, not a session. Its cross-origin browser POST needs the extension
 	// origin allowed in the CORS policy (opened in main.go when configured).
 	e.POST(apilib.PostOverlayExtension, overlay.NewExtensionEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks))
+	// Public route, authenticated in the handler by the viewer's Extension
+	// identity token (not a session): the panel's read-only Bits goal view.
+	// The channel is the token's channel_id, never a request parameter.
+	e.GET(apilib.GetOverlayExtensionGoal, overlay.NewGetExtensionGoalEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks))
 	// Authenticated by device token inside the websocket handshake rather than
 	// by session cookie: the client is a desktop app, and this keeps the
 	// credential out of proxy access logs.
