@@ -108,7 +108,6 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
 
 **Follow-ups:**
 
-- Overlay slot animation (separate overlay PR, consumes the `slots` payload).
 - Re-subscribe on sign-in: a broadcaster who re-authorizes to grant
   `channel:read:redemptions` only gets the subscription on their next settings
   save or core-api restart (the OAuth callback does not trigger it).
