@@ -29,6 +29,22 @@ func TestSanitize(t *testing.T) {
 		{"api key", "api_key=k1 apikey=k2 API-KEY: k3", "api_key=[REDACTED] apikey=[REDACTED] API-KEY: [REDACTED]"},
 		{"jwt", "id eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl end", "id [REDACTED] end"},
 		{"tokens word not a key", "tokens: 5 token_count=3", "tokens: 5 token_count=3"},
+		{"stream_key", "stream_key=abc123 ok", "stream_key=[REDACTED] ok"},
+		{"stream-key", `{"Stream-Key": "abc123"}`, `{"Stream-Key": "[REDACTED]"}`},
+		{"streamkey prefixed", "obs_streamkey: abc123", "obs_streamkey: [REDACTED]"},
+		{"private_key", "private_key=MIIEabc private-key: xyz", "private_key=[REDACTED] private-key: [REDACTED]"},
+		{"auth", "auth=abc123 auth_token: def456", "auth=[REDACTED] auth_token: [REDACTED]"},
+		{"oauth word not auth key", "oauth flow started", "oauth flow started"},
+		{"credential", `{"credential":"c3"} aws_credential=c4`, `{"credential":"[REDACTED]"} aws_credential=[REDACTED]`},
+		{"bare stream key", "rtmp://live.twitch.tv/app/live_123_abc done", "rtmp://live.twitch.tv/app/live_[REDACTED] done"},
+		{"bare stream key long", "key live_987654321_AbCdEfGhIjKlMn0123 set", "key live_[REDACTED] set"},
+		{"stream_key with live key", "stream_key=live_123_abc", "stream_key=[REDACTED]"},
+		{"multi cookie header", "Cookie: a=1; nivek_session=xyz\nnext line", "Cookie: [REDACTED]\nnext line"},
+		{"set-cookie header", "Set-Cookie: nivek_session=xyz; Path=/; HttpOnly; Secure\r\nok", "Set-Cookie: [REDACTED]\r\nok"},
+		{"quoted cookie json", `{"cookie": "a=1; b=2", "n": 1}`, `{"cookie": "[REDACTED]", "n": 1}`},
+		{"quoted value with spaces", `password="hunter 2" host=localhost`, `password="[REDACTED]" host=localhost`},
+		{"single quoted value with spaces", "secret: 'my secret value' next", "secret: '[REDACTED]' next"},
+		{"quoted value with escaped quote", `{"password": "a \"b\" c", "n": 1}`, `{"password": "[REDACTED]", "n": 1}`},
 		{"nul removed", "a\x00b", "ab"},
 		{"invalid utf8 replaced", "a\xffb", "a\uFFFDb"},
 	}
@@ -46,13 +62,16 @@ func TestSanitize(t *testing.T) {
 }
 
 func TestSanitizeLeavesNoSecrets(t *testing.T) {
-	secrets := []string{"rsov_SECRETdevice", "oauth:SECRETirc", "SECRETbearer", "SECRETpw", "SECRETcs"}
+	secrets := []string{"rsov_SECRETdevice", "oauth:SECRETirc", "SECRETbearer", "SECRETpw", "SECRETcs", "SECRETsession", "SECRETsk", "SECRET words"}
 	in := strings.Join([]string{
 		"[relay] hello rsov_SECRETdevice",
 		"[irc] PASS oauth:SECRETirc",
 		"[helix] Authorization: Bearer SECRETbearer",
 		"[obs] connect password=SECRETpw",
 		`[cfg] {"client_secret":"SECRETcs"}`,
+		"[http] Cookie: a=1; nivek_session=SECRETsession",
+		"[obs] stream live_42_SECRETsk",
+		`[obs] password="SECRET words"`,
 	}, "\n")
 	out := Sanitize(in)
 	for _, s := range secrets {
@@ -60,7 +79,7 @@ func TestSanitizeLeavesNoSecrets(t *testing.T) {
 			t.Errorf("sanitized output still contains %q:\n%s", s, out)
 		}
 	}
-	if got := strings.Count(out, "\n"); got != 4 {
-		t.Errorf("line structure changed: %d newlines, want 4", got)
+	if got := strings.Count(out, "\n"); got != 7 {
+		t.Errorf("line structure changed: %d newlines, want 7", got)
 	}
 }

@@ -104,11 +104,17 @@ gets 401 even when it is also too large.
 
 - **Redaction (defense in depth).** Before storing, core-api runs each log
   file's content and name, and the metadata, through `overlaydiag.Sanitize`,
-  which replaces with `[REDACTED]`: device tokens (`rsov_…`), `oauth:…` tokens, JWTs, bearer
+  which replaces with `[REDACTED]`: device tokens (`rsov_…`), bare Twitch
+  stream keys (`live_<digits>_<alphanumerics>`), `oauth:…` tokens, JWTs, bearer
   credentials, `Authorization` values, and the value of any `key=value`,
   `key: value` or `"key": "value"` pair whose key ends in `token`, `secret`,
-  `password`, `passwd`, `pwd`, `api_key`/`apikey` or `cookie` (so
-  `obs_password`, `twitch_client_secret`, `refresh_token`, `device_token`, …).
+  `password`, `passwd`, `pwd`, `api_key`/`apikey`, `cookie`,
+  `stream_key`/`stream-key`/`streamkey`, `private_key`/`private-key`/`privatekey`,
+  `auth` or `credential` (so `obs_password`, `twitch_client_secret`,
+  `refresh_token`, `device_token`, `auth_token`, `Set-Cookie`, …). A quoted
+  value is redacted up to its closing quote, spaces included; an unquoted
+  `Cookie`/`Set-Cookie` value is redacted to the end of the line; any other
+  unquoted value stops at whitespace, a quote, `&`, `,`, `;` or `}`.
   It also drops NUL bytes and replaces invalid UTF-8. The overlay must still
   sanitize first: the server cannot recognise channel names or usernames.
 - **What is stored** (`nivek.overlay_diagnostic`): the redacted log text, the
