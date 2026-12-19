@@ -76,7 +76,9 @@ type Service interface {
 	// BroadcastersWithActiveDevices returns the distinct Twitch ids of users who
 	// hold at least one non-revoked overlay device. It is the set the overlay
 	// EventSub subscriptions are reconciled against: a broadcaster wants cheer /
-	// redemption events exactly when they run the overlay, i.e. have a device.
+	// power-up events exactly when they run the overlay, i.e. have a device.
+	// (Redemptions are also kept for broadcasters who buy coins with channel
+	// points; core-api adds those from the slots settings.)
 	BroadcastersWithActiveDevices() ([]string, error)
 }
 

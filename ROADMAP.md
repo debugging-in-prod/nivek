@@ -38,10 +38,34 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
   coin; the remainder is discarded, and a reward cheaper than the rate credits
   nothing). Only `unfulfilled`/`fulfilled` redemptions count. Each redemption
   is credited at most once, keyed by (channel, redemption id). Nothing is
-  posted to chat; the coins show in `!balance`. Redemptions only reach nivek for
-  broadcasters with an active overlay device, because the overlay's EventSub
-  subscription delivers them. Rule and details:
+  posted to chat; the coins show in `!balance`. Rule and details:
   `internal/libraries/slots/channel_points.go`.
+- Channel points without an overlay device: a broadcaster with
+  `channel_points_reward_id` set gets redemptions credited whether or not they
+  run the overlay. core-api keeps a
+  `channel.channel_points_custom_reward_redemption.add` webhook subscription on
+  its existing overlay EventSub callback (`/api/overlay/eventsub`, secret
+  `OVERLAY_EVENTSUB_SECRET`) for every such broadcaster, on top of the
+  broadcasters with an active device. It is created on a dashboard settings
+  save that sets a reward id, kept when the last device is revoked, deleted on
+  a save that turns channel points off (if no device), and converged by the
+  boot-time reconcile (which gives no-device broadcasters the redemption type
+  only, not cheer/power-up). A redemption without a device is credited but not
+  written to the overlay relay log. Same webhook, same credit code, so a
+  redemption is credited at most once per (channel, redemption id) however it
+  arrives. Not on the bot's `/eventsub`: Twitch allows one subscription per
+  type + condition per app regardless of callback, so a second one would 409.
+  OAuth: the broadcaster must have granted `channel:read:redemptions`, which
+  dashboard sign-in already requests; a broadcaster who signed in before that
+  scope existed gets a logged 403 and must sign in again (then re-save the
+  settings or wait for the next core-api restart). No schema change, no new
+  env var, no bot change. Off entirely when the overlay EventSub
+  secret/callback are unset.
+- Settings hardening: a `channel_currency_settings` row edited by hand outside
+  the dashboard's save bounds is applied and shown clamped to them (odds capped
+  at 1,000,000, points per coin at 10^9, control characters in the unit name
+  turned into spaces, a malformed reward id treated as off), so the dashboard
+  can always save back what it shows.
 - `!roulette <amount> <bet>` (e.g. `!roulette 100 red`, `!roulette 50 17`):
   one bet on a European single-zero wheel (0-36), spun server-side
   (crypto/rand) on the same balances, ledger and settings as `!slots`
@@ -76,8 +100,9 @@ Twitch can't grant channel points, so nivek has its own per-channel currency.
 **Follow-ups:**
 
 - Overlay slot animation (separate overlay PR, consumes the `slots` payload).
-- Channel points without an overlay device: redemptions currently arrive only
-  through the overlay's EventSub subscription.
+- Re-subscribe on sign-in: a broadcaster who re-authorizes to grant
+  `channel:read:redemptions` only gets the subscription on their next settings
+  save or core-api restart (the OAuth callback does not trigger it).
 
 ## Group Bits goals
 

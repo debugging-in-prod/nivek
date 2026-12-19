@@ -461,11 +461,23 @@ and secret, separate from the bot's own subscriptions:
 - **On device mint** (`POST /api/overlay/device`), `subscribeOverlayWebhooks`
   creates the cheer, redemption and power-up subscriptions for that
   broadcaster (a 409 means it already exists). Revoking the broadcaster's last
-  active device removes them (`unsubscribeOverlayWebhooks`).
+  active device removes them (`unsubscribeOverlayWebhooks`), except the
+  redemption subscription when the broadcaster buys coins with channel points.
+- **On a Currency & Slots settings save** (`PUT /api/currency/settings`), the
+  broadcaster's redemption subscription is created when
+  `channel_points_reward_id` is set, or deleted when it is off and they have no
+  active device (`NewChannelPointsSubscriptionSync`, in the background).
 - **On core-api boot**, `ReconcileOverlaySubscriptions` converges Twitch's
-  overlay subscriptions with the broadcasters who hold an active device:
-  missing ones are created, orphans are pruned.
-- Both are no-ops when the overlay EventSub callback/secret are unset.
+  overlay subscriptions: broadcasters with an active device get all three
+  types, broadcasters with channel points set but no device get only the
+  redemption type. Missing ones are created, anything else is pruned.
+- All of these are no-ops when the overlay EventSub callback/secret are unset.
+- A redemption for a broadcaster with no active device is credited as coins
+  but not written to the relay log (there is no overlay to feed, and a device
+  minted later must not replay it).
+- The redemption subscription is never created on the bot's `/eventsub`
+  callback: Twitch allows one subscription per type + condition per app,
+  whatever the callback, so a second one there would 409.
 
 ## Client
 

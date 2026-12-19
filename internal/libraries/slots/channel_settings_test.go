@@ -3,6 +3,8 @@ package slots
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -111,6 +113,88 @@ func TestCurrencySettingsGetShowsEffectiveValues(t *testing.T) {
 	if got.Settings != want {
 		t.Fatalf("effective = %+v, want %+v", got.Settings, want)
 	}
+}
+
+// A row hand-edited above the save bounds is shown clamped to them, and the
+// shown settings save back unchanged: the dashboard never gets stuck on a
+// value its own PUT would refuse.
+func TestCurrencySettingsGetClampsHandEditedValues(t *testing.T) {
+	cases := []struct {
+		name string
+		row  ChannelSettings
+		want ChannelSettings
+	}{
+		{
+			"above every bound",
+			ChannelSettings{UnitName: "beans", StartBalance: MaxAmount + 7, SlotsBet: MaxAmount + 1, SlotsOdds: MaxOdds * 5,
+				SlotsPayout: MaxAmount * 2, SlotsEnabled: true, ChannelPointsRewardID: sptr("reward-1"), ChannelPointsPerCoin: MaxChannelPointsPerCoin + 1},
+			ChannelSettings{UnitName: "beans", StartBalance: MaxAmount, SlotsBet: MaxAmount, SlotsOdds: MaxOdds,
+				SlotsPayout: MaxAmount, SlotsEnabled: true, ChannelPointsRewardID: sptr("reward-1"), ChannelPointsPerCoin: MaxChannelPointsPerCoin},
+		},
+		{
+			"malformed reward id shown as off",
+			ChannelSettings{UnitName: "beans", StartBalance: 1, SlotsBet: 1, SlotsOdds: 2, SlotsPayout: 1,
+				ChannelPointsRewardID: sptr("not a reward!"), ChannelPointsPerCoin: 100},
+			ChannelSettings{UnitName: "beans", StartBalance: 1, SlotsBet: 1, SlotsOdds: 2, SlotsPayout: 1, ChannelPointsPerCoin: 100},
+		},
+		{
+			"overlong reward id shown as off",
+			ChannelSettings{UnitName: "beans", StartBalance: 1, SlotsBet: 1, SlotsOdds: 2, SlotsPayout: 1,
+				ChannelPointsRewardID: sptr(strings.Repeat("a", MaxRewardIDLen+1)), ChannelPointsPerCoin: 100},
+			ChannelSettings{UnitName: "beans", StartBalance: 1, SlotsBet: 1, SlotsOdds: 2, SlotsPayout: 1, ChannelPointsPerCoin: 100},
+		},
+		{
+			"control characters and an overlong name",
+			ChannelSettings{UnitName: "\x00be\x1fans" + strings.Repeat("z", 40), StartBalance: 1, SlotsBet: 1, SlotsOdds: 2, SlotsPayout: 1, ChannelPointsPerCoin: 100},
+			ChannelSettings{UnitName: ("be ans" + strings.Repeat("z", 40))[:MaxUnitNameLen], StartBalance: 1, SlotsBet: 1, SlotsOdds: 2, SlotsPayout: 1, ChannelPointsPerCoin: 100},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			store := &memSettingsStore{rows: map[string]ChannelSettings{"1": c.row}}
+			svc := NewCurrencySettingsServiceWithStore(store)
+			got, err := svc.Get(context.Background(), "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !equalChannelSettings(got.Settings, c.want) {
+				t.Fatalf("shown = %s, want %s", fmtChannelSettings(got.Settings), fmtChannelSettings(c.want))
+			}
+
+			// Round trip: save exactly what was shown.
+			s := got.Settings
+			req := ChannelSettingsRequest{
+				UnitName: &s.UnitName, StartBalance: &s.StartBalance, SlotsBet: &s.SlotsBet, SlotsOdds: i64(int64(s.SlotsOdds)),
+				SlotsPayout: &s.SlotsPayout, SlotsEnabled: &s.SlotsEnabled, ChannelPointsRewardID: s.ChannelPointsRewardID,
+				ChannelPointsPerCoin: &s.ChannelPointsPerCoin,
+			}
+			saved, err := svc.Save(context.Background(), "1", req)
+			if err != nil {
+				t.Fatalf("saving the shown settings back failed: %v", err)
+			}
+			if !equalChannelSettings(saved.Settings, c.want) {
+				t.Fatalf("saved = %s, want %s", fmtChannelSettings(saved.Settings), fmtChannelSettings(c.want))
+			}
+		})
+	}
+}
+
+func equalChannelSettings(a, b ChannelSettings) bool {
+	ar, br := a.ChannelPointsRewardID, b.ChannelPointsRewardID
+	if (ar == nil) != (br == nil) || (ar != nil && *ar != *br) {
+		return false
+	}
+	a.ChannelPointsRewardID, b.ChannelPointsRewardID = nil, nil
+	return a == b
+}
+
+func fmtChannelSettings(s ChannelSettings) string {
+	reward := "<nil>"
+	if s.ChannelPointsRewardID != nil {
+		reward = *s.ChannelPointsRewardID
+	}
+	s.ChannelPointsRewardID = nil
+	return fmt.Sprintf("%+v reward=%q", s, reward)
 }
 
 func TestCurrencySettingsRejectsBadChannel(t *testing.T) {

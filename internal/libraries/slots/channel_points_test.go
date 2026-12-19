@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 
@@ -19,6 +20,18 @@ func (f *fakeStore) LoadChannelPointsSettings(_ context.Context, ch string) (Cha
 	defer f.mu.Unlock()
 	s, ok := f.channelPoints[ch]
 	return s, ok, nil
+}
+
+func (f *fakeStore) ChannelPointsRewards(context.Context) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]string{}
+	for ch, s := range f.channelPoints {
+		if strings.TrimSpace(s.RewardID) != "" {
+			out[ch] = s.RewardID
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeStore) setChannelPoints(ch, rewardID string, perCoin int64) {
@@ -142,7 +155,13 @@ func TestResolveChannelPointsSettings(t *testing.T) {
 		{"trimmed", ChannelPointsSettings{RewardID: " r1 ", PointsPerCoin: 50}, true, ChannelPointsSettings{RewardID: "r1", PointsPerCoin: 50}},
 		{"zero rate defaults", ChannelPointsSettings{RewardID: "r1", PointsPerCoin: 0}, true, ChannelPointsSettings{RewardID: "r1", PointsPerCoin: DefaultChannelPointsPerCoin}},
 		{"negative rate defaults", ChannelPointsSettings{RewardID: "r1", PointsPerCoin: -3}, true, ChannelPointsSettings{RewardID: "r1", PointsPerCoin: DefaultChannelPointsPerCoin}},
-		{"huge rate capped", ChannelPointsSettings{RewardID: "r1", PointsPerCoin: math.MaxInt64}, true, ChannelPointsSettings{RewardID: "r1", PointsPerCoin: MaxAmount}},
+		{"huge rate capped", ChannelPointsSettings{RewardID: "r1", PointsPerCoin: math.MaxInt64}, true, ChannelPointsSettings{RewardID: "r1", PointsPerCoin: MaxChannelPointsPerCoin}},
+		{"rate just over the save bound capped", ChannelPointsSettings{RewardID: "r1", PointsPerCoin: MaxChannelPointsPerCoin + 1}, true, ChannelPointsSettings{RewardID: "r1", PointsPerCoin: MaxChannelPointsPerCoin}},
+		{"rate at the save bound kept", ChannelPointsSettings{RewardID: "r1", PointsPerCoin: MaxChannelPointsPerCoin}, true, ChannelPointsSettings{RewardID: "r1", PointsPerCoin: MaxChannelPointsPerCoin}},
+		{"reward with a space is off", ChannelPointsSettings{RewardID: "r 1", PointsPerCoin: 100}, true, ChannelPointsSettings{PointsPerCoin: 100}},
+		{"reward with punctuation is off", ChannelPointsSettings{RewardID: "r1;drop", PointsPerCoin: 100}, true, ChannelPointsSettings{PointsPerCoin: 100}},
+		{"overlong reward is off", ChannelPointsSettings{RewardID: strings.Repeat("a", MaxRewardIDLen+1), PointsPerCoin: 100}, true, ChannelPointsSettings{PointsPerCoin: 100}},
+		{"reward at max length kept", ChannelPointsSettings{RewardID: strings.Repeat("a", MaxRewardIDLen), PointsPerCoin: 100}, true, ChannelPointsSettings{RewardID: strings.Repeat("a", MaxRewardIDLen), PointsPerCoin: 100}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -184,6 +203,60 @@ func TestCreditRedemptionOptInOff(t *testing.T) {
 				t.Fatalf("opt-in off wrote ledger rows: %+v", store.ledger)
 			}
 		})
+	}
+}
+
+// A reward id hand-edited into a malformed value can never match a Twitch
+// reward id (a UUID), so it is treated as off, never as a match.
+func TestCreditRedemptionMalformedStoredRewardIsOff(t *testing.T) {
+	for _, stored := range []string{"reward coins", "reward-coins;", strings.Repeat("r", MaxRewardIDLen+1)} {
+		store := newFakeStore()
+		store.setChannelPoints(cpChannel, stored, 100)
+		svc := testService(store, &scriptRoller{})
+		r := redemption("red-1", 100)
+		r.RewardID = stored
+		res, err := svc.CreditRedemption(context.Background(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status != StatusRedemptionNotConfigured || len(store.ledger) != 0 {
+			t.Fatalf("stored %q: result = %+v ledger = %d", stored, res, len(store.ledger))
+		}
+	}
+}
+
+func TestRewardConfigured(t *testing.T) {
+	store := newFakeStore()
+	store.setChannelPoints("on", cpReward, 100)
+	store.setChannelPoints("blank", "  ", 100)
+	store.setChannelPoints("bad", "not a uuid", 100)
+	svc := testService(store, &scriptRoller{})
+	for ch, want := range map[string]bool{"on": true, "blank": false, "bad": false, "missing": false, " ": false} {
+		got, err := svc.RewardConfigured(context.Background(), ch)
+		if err != nil || got != want {
+			t.Fatalf("RewardConfigured(%q) = %v, %v; want %v", ch, got, err, want)
+		}
+	}
+
+	errSvc := testService(cpErrStore{fakeStore: store, err: ErrSchemaNotMigrated}, &scriptRoller{})
+	if _, err := errSvc.RewardConfigured(context.Background(), "on"); !errors.Is(err, ErrSchemaNotMigrated) {
+		t.Fatalf("store error = %v", err)
+	}
+}
+
+func TestRewardChannels(t *testing.T) {
+	store := newFakeStore()
+	store.setChannelPoints("c3", "reward-3", 100)
+	store.setChannelPoints("c1", "reward-1", 50)
+	store.setChannelPoints("off", "", 100)
+	store.setChannelPoints("blank", "   ", 100)
+	store.setChannelPoints("bad", "bad id!", 100)
+	got, err := testService(store, &scriptRoller{}).RewardChannels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got) != "[c1 c3]" {
+		t.Fatalf("RewardChannels = %v, want [c1 c3]", got)
 	}
 }
 

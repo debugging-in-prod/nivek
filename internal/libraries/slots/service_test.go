@@ -426,6 +426,11 @@ func TestResolveSettings(t *testing.T) {
 		{"blank unit -> default", Settings{"  \n ", 1, 1, 3, 1, true}, Settings{DefaultUnitName, 1, 1, 3, 1, true}},
 		{"huge amounts capped", Settings{"x", MaxAmount + 1, MaxAmount + 1, 3, MaxAmount + 1, true}, Settings{"x", MaxAmount, MaxAmount, 3, MaxAmount, true}},
 		{"long unit capped", Settings{"abcdefghijklmnopqrstuvwxyzabcdefghij", 1, 1, 3, 1, true}, Settings{"abcdefghijklmnopqrstuvwxyzabcdef", 1, 1, 3, 1, true}},
+		// Hand-edited rows: the same bounds a dashboard save enforces.
+		{"odds above max capped", Settings{"x", 1, 1, MaxOdds + 1, 1, true}, Settings{"x", 1, 1, MaxOdds, 1, true}},
+		{"odds at max kept", Settings{"x", 1, 1, MaxOdds, 1, true}, Settings{"x", 1, 1, MaxOdds, 1, true}},
+		{"control chars in unit cleaned", Settings{"be\x00an\ts\x7f", 1, 1, 3, 1, true}, Settings{"be an s", 1, 1, 3, 1, true}},
+		{"only control chars -> default", Settings{"\x01\x02", 1, 1, 3, 1, true}, Settings{DefaultUnitName, 1, 1, 3, 1, true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

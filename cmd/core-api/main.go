@@ -19,6 +19,7 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/jwt"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/slots"
 )
 
 func main() {
@@ -154,7 +155,10 @@ func main() {
 			// a device that outlived its subscriptions -- or the relay having just
 			// been configured -- is reconciled at boot. No-op when the relay is
 			// unconfigured; runs detached so it never blocks startup.
-			go overlay.ReconcileOverlaySubscriptions(ctx, cfg, overlayrelay.NewService(svc), svc.Logger())
+			// Broadcasters who buy coins with channel points
+			// (channel_points_reward_id set) keep a redemption subscription even
+			// without a device.
+			go overlay.ReconcileOverlaySubscriptions(ctx, cfg, overlayrelay.NewService(svc), slots.NewChannelPointsService(svc), svc.Logger())
 
 			svc.RegisterShutdownHandler(func(shutdownContext context.Context) error {
 				svc.Logger().Info("graceful shutdown initiated")

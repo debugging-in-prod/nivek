@@ -8,9 +8,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/labstack/echo/v4"
+	"github.com/sirupsen/logrus"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/coreconfig"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/slots"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/utilities"
 )
 
@@ -116,6 +118,7 @@ func NewListDevicesEndpoint(svc nivek.NivekService, relay overlayrelay.Service, 
 
 // NewRevokeDeviceEndpoint revokes one of the signed-in broadcaster's devices.
 func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry) echo.HandlerFunc {
+	rewards := slots.NewChannelPointsService(svc)
 	return func(c echo.Context) error {
 		account, err := utilities.GetUserFromContext(c, svc.Logger())
 		if err != nil {
@@ -145,13 +148,17 @@ func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service,
 
 		// If that was the broadcaster's last active device, they no longer run the
 		// overlay, so remove their cheer/redemption subscriptions. Fire-and-forget:
-		// cleanup must never fail the revoke.
+		// cleanup must never fail the revoke. The redemption subscription stays
+		// when the broadcaster buys coins with channel points (or when that
+		// lookup fails: an extra subscription credits nothing, a missing one
+		// loses credits until the next reconcile).
 		if account.TwitchID != nil && *account.TwitchID != "" {
 			if cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig); ok && overlayConfigured(cfg) {
 				if remaining, listErr := relay.ListDevices(account.Id); listErr == nil && len(remaining) == 0 {
 					twitchID := *account.TwitchID
 					go runOverlayBackground(svc.Logger(), "overlay unsubscribe on revoke", func(ctx context.Context) {
-						unsubscribeOverlayWebhooks(ctx, cfg, twitchID, svc.Logger())
+						keepRedemption := keepRedemptionSubscription(ctx, rewards, twitchID, svc.Logger())
+						unsubscribeOverlayWebhooks(ctx, cfg, twitchID, keepRedemption, svc.Logger())
 					})
 				}
 			}
@@ -159,4 +166,19 @@ func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service,
 
 		return c.NoContent(http.StatusNoContent)
 	}
+}
+
+// keepRedemptionSubscription reports whether a broadcaster's redemption
+// subscription must survive their last device being revoked: they buy coins
+// with channel points. A failed lookup keeps it (fail safe for credits).
+func keepRedemptionSubscription(ctx context.Context, rewards rewardChannels, twitchID string, logger logrus.FieldLogger) bool {
+	configured, err := rewards.RewardConfigured(ctx, twitchID)
+	if err != nil {
+		if !errors.Is(err, slots.ErrSchemaNotMigrated) {
+			logger.Warnf("overlay unsubscribe: channel points lookup for %s failed, keeping the redemption subscription: %v", twitchID, err)
+			return true
+		}
+		return false
+	}
+	return configured
 }

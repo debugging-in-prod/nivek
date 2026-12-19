@@ -20,6 +20,10 @@ type Store interface {
 	// settings row (see channel_points.go). It is a separate query so !slots,
 	// !balance and !refill never select those columns.
 	LoadChannelPointsSettings(ctx context.Context, channelTwitchID string) (row ChannelPointsSettings, found bool, err error)
+	// ChannelPointsRewards returns channel id -> raw reward id for every
+	// settings row with a non-blank channel_points_reward_id (see
+	// channel_points.go).
+	ChannelPointsRewards(ctx context.Context) (map[string]string, error)
 	// InTx runs fn inside one transaction. fn's Tx calls all commit or roll
 	// back together. fn may be re-run if the driver retries the transaction,
 	// so it must not keep state across calls.

@@ -21,7 +21,7 @@ func ResolveSettings(row Settings, found bool) Settings {
 	}
 	out := row
 
-	out.UnitName = strings.Join(strings.Fields(out.UnitName), " ")
+	out.UnitName = cleanUnitName(out.UnitName)
 	if out.UnitName == "" {
 		out.UnitName = DefaultUnitName
 	}
@@ -43,6 +43,12 @@ func ResolveSettings(row Settings, found bool) Settings {
 	}
 	if out.SlotsOdds < MinOdds {
 		out.SlotsOdds = DefaultOdds
+	}
+	if out.SlotsOdds > MaxOdds {
+		// Only reachable by a hand-edited row: the dashboard refuses it. Capping
+		// keeps what !slots applies equal to what the dashboard shows and can
+		// save back.
+		out.SlotsOdds = MaxOdds
 	}
 	if out.SlotsPayout < 0 {
 		out.SlotsPayout = 0

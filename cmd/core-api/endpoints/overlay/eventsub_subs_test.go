@@ -2,6 +2,8 @@ package overlay
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -10,6 +12,7 @@ import (
 	"github.com/sirupsen/logrus"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/coreconfig"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/slots"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/twitcheventsub"
 )
 
@@ -108,7 +111,7 @@ func TestOverlayConfigured(t *testing.T) {
 func TestReconcileCreatesMissing(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
 
 	sort.Strings(f.created)
 	want := []string{
@@ -135,7 +138,7 @@ func TestReconcileSkipsAlreadyEnabled(t *testing.T) {
 			sub("c", overlayrelay.SubTypePowerUp, "111", overlayCB, twitcheventsub.StatusEnabled),
 		},
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
 	if len(f.created) != 0 {
 		t.Fatalf("nothing should be created when all enabled subs exist, got %v", f.created)
 	}
@@ -155,7 +158,7 @@ func TestReconcileRecreatesDisabled(t *testing.T) {
 			sub("c", overlayrelay.SubTypePowerUp, "111", overlayCB, twitcheventsub.StatusEnabled),
 		},
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
 	if len(f.created) != 1 || f.created[0] != overlayrelay.SubTypeCheer+"|111" {
 		t.Fatalf("expected only the disabled cheer to be recreated, got %v", f.created)
 	}
@@ -176,7 +179,7 @@ func TestReconcilePrunesOrphans(t *testing.T) {
 			sub("keep", overlayrelay.SubTypeCheer, "111", overlayCB, twitcheventsub.StatusEnabled),
 		},
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
 	if len(f.deleted) != 1 || f.deleted[0] != "orphan" {
 		t.Fatalf("expected only the orphan pruned, got %v", f.deleted)
 	}
@@ -194,8 +197,188 @@ func TestReconcileNeverTouchesBotSubs(t *testing.T) {
 			sub("botcheer", overlayrelay.SubTypeCheer, "999", botCB, twitcheventsub.StatusEnabled),
 		},
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
 	if len(f.deleted) != 0 {
 		t.Fatalf("bot subscriptions must never be deleted, got %v", f.deleted)
+	}
+}
+
+// fakeRewards is an in-memory rewardChannels.
+type fakeRewards struct {
+	configured map[string]bool
+	err        error
+}
+
+func (f *fakeRewards) RewardConfigured(_ context.Context, ch string) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.configured[ch], nil
+}
+
+func (f *fakeRewards) RewardChannels(context.Context) ([]string, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	var out []string
+	for ch, on := range f.configured {
+		if on {
+			out = append(out, ch)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// fakeDevices is a deviceChecker.
+type fakeDevices struct {
+	has bool
+	err error
+}
+
+func (f fakeDevices) HasActiveDevice(string) (bool, error) { return f.has, f.err }
+
+func sorted(in []string) string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	return fmt.Sprint(out)
+}
+
+// A broadcaster who buys coins with channel points but has no overlay device
+// gets the redemption subscription only: no cheer, no power-up.
+func TestReconcileRewardOnlyBroadcasterGetsRedemptionOnly(t *testing.T) {
+	t.Parallel()
+	f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
+	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger())
+	if got := sorted(f.created); got != "["+overlayrelay.SubTypeRedemption+"|222]" {
+		t.Fatalf("created = %s, want only the redemption sub for 222", got)
+	}
+	if len(f.deleted) != 0 {
+		t.Fatalf("deleted = %v", f.deleted)
+	}
+}
+
+// A broadcaster with both a device and channel points gets each type once.
+func TestReconcileDeviceAndRewardNoDuplicates(t *testing.T) {
+	t.Parallel()
+	f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, []string{"111"}, quietLogger())
+	want := sorted([]string{overlayrelay.SubTypeCheer + "|111", overlayrelay.SubTypeRedemption + "|111", overlayrelay.SubTypePowerUp + "|111"})
+	if got := sorted(f.created); got != want {
+		t.Fatalf("created = %s, want %s", got, want)
+	}
+}
+
+// After the last device goes, a channel-points broadcaster keeps the
+// redemption subscription while cheer/power-up are pruned; a broadcaster who
+// turned channel points off and has no device loses the redemption sub too.
+func TestReconcilePrunesPerType(t *testing.T) {
+	t.Parallel()
+	f := &fakeEventSubClient{
+		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
+		existing: []twitcheventsub.EventSubSubscription{
+			sub("cheer222", overlayrelay.SubTypeCheer, "222", overlayCB, twitcheventsub.StatusEnabled),
+			sub("red222", overlayrelay.SubTypeRedemption, "222", overlayCB, twitcheventsub.StatusEnabled),
+			sub("pu222", overlayrelay.SubTypePowerUp, "222", overlayCB, twitcheventsub.StatusEnabled),
+			sub("red333", overlayrelay.SubTypeRedemption, "333", overlayCB, twitcheventsub.StatusEnabled),
+		},
+	}
+	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger())
+	if got := sorted(f.deleted); got != "[cheer222 pu222 red333]" {
+		t.Fatalf("deleted = %s", got)
+	}
+	if len(f.created) != 0 {
+		t.Fatalf("created = %v (red222 already enabled)", f.created)
+	}
+}
+
+// A disabled redemption sub for a channel-points broadcaster is recreated,
+// not pruned.
+func TestReconcileRecreatesDisabledRewardSub(t *testing.T) {
+	t.Parallel()
+	f := &fakeEventSubClient{
+		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
+		existing: []twitcheventsub.EventSubSubscription{
+			sub("red222", overlayrelay.SubTypeRedemption, "222", overlayCB, "authorization_revoked"),
+		},
+	}
+	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger())
+	if got := sorted(f.created); got != "["+overlayrelay.SubTypeRedemption+"|222]" || len(f.deleted) != 0 {
+		t.Fatalf("created = %s deleted = %v", got, f.deleted)
+	}
+}
+
+func TestListRewardChannels(t *testing.T) {
+	t.Parallel()
+	ids, ok := listRewardChannels(context.Background(), &fakeRewards{configured: map[string]bool{"b": true, "a": true, "off": false}}, quietLogger())
+	if !ok || fmt.Sprint(ids) != "[a b]" {
+		t.Fatalf("ids = %v ok = %v", ids, ok)
+	}
+	// Columns not migrated: nobody can have opted in, devices only.
+	ids, ok = listRewardChannels(context.Background(), &fakeRewards{err: fmt.Errorf("load: %w", slots.ErrSchemaNotMigrated)}, quietLogger())
+	if !ok || len(ids) != 0 {
+		t.Fatalf("schema not migrated: ids = %v ok = %v", ids, ok)
+	}
+	// Any other failure: do not reconcile (would prune their subs).
+	if _, ok := listRewardChannels(context.Background(), &fakeRewards{err: errors.New("db down")}, quietLogger()); ok {
+		t.Fatal("a failed lookup must abort the reconcile")
+	}
+	if ids, ok := listRewardChannels(context.Background(), nil, quietLogger()); !ok || ids != nil {
+		t.Fatalf("nil lister: ids = %v ok = %v", ids, ok)
+	}
+}
+
+func TestSyncRedemptionSubscription(t *testing.T) {
+	t.Parallel()
+	existing := func() []twitcheventsub.EventSubSubscription {
+		return []twitcheventsub.EventSubSubscription{
+			sub("red222", overlayrelay.SubTypeRedemption, "222", overlayCB, twitcheventsub.StatusEnabled),
+			sub("cheer222", overlayrelay.SubTypeCheer, "222", overlayCB, twitcheventsub.StatusEnabled),
+			sub("red999", overlayrelay.SubTypeRedemption, "999", overlayCB, twitcheventsub.StatusEnabled),
+			sub("botred222", overlayrelay.SubTypeRedemption, "222", "https://peanutbudderbot.com/eventsub", twitcheventsub.StatusEnabled),
+		}
+	}
+	cases := []struct {
+		name        string
+		rewards     *fakeRewards
+		devices     fakeDevices
+		wantCreated string
+		wantDeleted string
+	}{
+		{"configured, no device: subscribe", &fakeRewards{configured: map[string]bool{"222": true}}, fakeDevices{}, "[" + overlayrelay.SubTypeRedemption + "|222]", "[]"},
+		{"configured with device: subscribe (409 is fine)", &fakeRewards{configured: map[string]bool{"222": true}}, fakeDevices{has: true}, "[" + overlayrelay.SubTypeRedemption + "|222]", "[]"},
+		{"off, no device: delete only our redemption sub", &fakeRewards{}, fakeDevices{}, "[]", "[red222]"},
+		{"off, device active: overlay still needs it", &fakeRewards{}, fakeDevices{has: true}, "[]", "[]"},
+		{"off, device lookup fails: unchanged", &fakeRewards{}, fakeDevices{err: errors.New("db down")}, "[]", "[]"},
+		{"settings lookup fails: unchanged", &fakeRewards{err: errors.New("db down")}, fakeDevices{}, "[]", "[]"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}, existing: existing()}
+			syncRedemptionSubscription(context.Background(), f, overlayCB, "222", c.rewards, c.devices, quietLogger())
+			if got := sorted(f.created); got != c.wantCreated {
+				t.Fatalf("created = %s, want %s", got, c.wantCreated)
+			}
+			if got := sorted(f.deleted); got != c.wantDeleted {
+				t.Fatalf("deleted = %s, want %s", got, c.wantDeleted)
+			}
+		})
+	}
+}
+
+func TestKeepRedemptionSubscription(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	if !keepRedemptionSubscription(ctx, &fakeRewards{configured: map[string]bool{"222": true}}, "222", quietLogger()) {
+		t.Fatal("a channel-points broadcaster must keep the redemption sub")
+	}
+	if keepRedemptionSubscription(ctx, &fakeRewards{}, "222", quietLogger()) {
+		t.Fatal("channel points off: the redemption sub goes with the last device")
+	}
+	if !keepRedemptionSubscription(ctx, &fakeRewards{err: errors.New("db down")}, "222", quietLogger()) {
+		t.Fatal("a failed lookup must keep the sub (fail safe for credits)")
+	}
+	if keepRedemptionSubscription(ctx, &fakeRewards{err: fmt.Errorf("x: %w", slots.ErrSchemaNotMigrated)}, "222", quietLogger()) {
+		t.Fatal("columns missing: nobody opted in, nothing to keep")
 	}
 }
