@@ -44,12 +44,15 @@ const maxWebhookBody = 256 << 10
 // overlay device still gets redemptions here (their redemption subscription
 // is kept for channel points alone); those skip the overlay log and are only
 // credited.
-func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
+//
+// A revocation message clears the revoked type from enabled, the shared
+// tracker the connect endpoint reports.
+func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex, enabled *overlayrelay.EnabledSubscriptions) echo.HandlerFunc {
 	secret := func() (string, bool) {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
 		return cfg.OverlayEventSubSecret, ok
 	}
-	return eventSubHandler(secret, svc.Logger(), relay, registry, ingestLocks, slots.NewChannelPointsService(svc))
+	return eventSubHandler(secret, svc.Logger(), relay, registry, ingestLocks, slots.NewChannelPointsService(svc), enabled)
 }
 
 // eventSubIngester is the part of overlayrelay.Service the webhook and the
@@ -68,7 +71,7 @@ type eventSubPusher interface {
 // eventSubHandler is NewEventSubEndpoint with its dependencies injected, so
 // tests can drive it without a database. secret returns the configured
 // OVERLAY_EVENTSUB_SECRET; ok is false when the config is not core-api's.
-func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, relay eventSubIngester, registry eventSubPusher, ingestLocks *overlayrelay.KeyedMutex, credits redemptionCreditor) echo.HandlerFunc {
+func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, relay eventSubIngester, registry eventSubPusher, ingestLocks *overlayrelay.KeyedMutex, credits redemptionCreditor, enabled *overlayrelay.EnabledSubscriptions) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		eventSubSecret, ok := secret()
 		if !ok {
@@ -109,6 +112,13 @@ func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, re
 
 		case overlayrelay.MessageTypeRevocation:
 			logger.Warnf("overlay eventsub subscription revoked: type=%s", header.Get(overlayrelay.HeaderSubscriptionType))
+			// Twitch no longer delivers this type for the broadcaster, so stop
+			// reporting it to their overlay.
+			if subType, broadcasterID, err := overlayrelay.RevokedSubscription(raw); err != nil {
+				logger.Warnf("overlay eventsub revocation: %v", err)
+			} else {
+				enabled.Set(broadcasterID, subType, false)
+			}
 			return c.NoContent(http.StatusNoContent)
 		}
 

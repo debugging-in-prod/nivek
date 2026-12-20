@@ -199,11 +199,11 @@ func TestSubscriptionLockRevokeVsSettingsOn(t *testing.T) {
 	)
 	race(t, locks, f,
 		func(ctx context.Context) {
-			unsubscribeOverlayWebhooks(ctx, f, overlayCB, "222", state, state, quietLogger())
+			unsubscribeOverlayWebhooks(ctx, f, overlayCB, "222", state, state, quietLogger(), nil)
 		},
 		func() { state.set(false, true) },
 		func(ctx context.Context) {
-			syncRedemptionSubscription(ctx, f, overlayCB, "222", state, state, quietLogger())
+			syncRedemptionSubscription(ctx, f, overlayCB, "222", state, state, quietLogger(), nil)
 		},
 	)
 	if got, want := f.types("222"), fmt.Sprint([]string{overlayrelay.SubTypeRedemption}); got != want {
@@ -224,10 +224,10 @@ func TestSubscriptionLockRevokeVsMint(t *testing.T) {
 	)
 	race(t, locks, f,
 		func(ctx context.Context) {
-			unsubscribeOverlayWebhooks(ctx, f, overlayCB, "222", state, state, quietLogger())
+			unsubscribeOverlayWebhooks(ctx, f, overlayCB, "222", state, state, quietLogger(), nil)
 		},
 		func() { state.set(true, false) },
-		func(ctx context.Context) { subscribeOverlayWebhooks(ctx, f, "222", quietLogger()) },
+		func(ctx context.Context) { subscribeOverlayWebhooks(ctx, f, overlayCB, "222", quietLogger(), nil) },
 	)
 	want := append([]string(nil), overlaySubTypes...)
 	sort.Strings(want)
@@ -245,10 +245,10 @@ func TestSubscriptionLockSettingsOffVsMint(t *testing.T) {
 	f := newStatefulTwitch(sub("red222", overlayrelay.SubTypeRedemption, "222", overlayCB, twitcheventsub.StatusEnabled))
 	race(t, locks, f,
 		func(ctx context.Context) {
-			syncRedemptionSubscription(ctx, f, overlayCB, "222", state, state, quietLogger())
+			syncRedemptionSubscription(ctx, f, overlayCB, "222", state, state, quietLogger(), nil)
 		},
 		func() { state.set(true, false) },
-		func(ctx context.Context) { subscribeOverlayWebhooks(ctx, f, "222", quietLogger()) },
+		func(ctx context.Context) { subscribeOverlayWebhooks(ctx, f, overlayCB, "222", quietLogger(), nil) },
 	)
 	want := append([]string(nil), overlaySubTypes...)
 	sort.Strings(want)
@@ -272,19 +272,19 @@ func TestSubscriptionLockConvergesUnderConcurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			runSubscriptionJob(quietLogger(), "revoke", locks, "222", func(ctx context.Context) {
-				unsubscribeOverlayWebhooks(ctx, f, overlayCB, "222", state, state, quietLogger())
+				unsubscribeOverlayWebhooks(ctx, f, overlayCB, "222", state, state, quietLogger(), nil)
 			})
 		}()
 		go func() {
 			defer wg.Done()
 			runSubscriptionJob(quietLogger(), "sync", locks, "222", func(ctx context.Context) {
-				syncRedemptionSubscription(ctx, f, overlayCB, "222", state, state, quietLogger())
+				syncRedemptionSubscription(ctx, f, overlayCB, "222", state, state, quietLogger(), nil)
 			})
 		}()
 		go func() {
 			defer wg.Done()
 			runSubscriptionJob(quietLogger(), "mint", locks, "222", func(ctx context.Context) {
-				subscribeOverlayWebhooks(ctx, f, "222", quietLogger())
+				subscribeOverlayWebhooks(ctx, f, overlayCB, "222", quietLogger(), nil)
 			})
 		}()
 	}
@@ -295,7 +295,7 @@ func TestSubscriptionLockConvergesUnderConcurrency(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		runSubscriptionJob(quietLogger(), "final mint", locks, "222", func(ctx context.Context) {
-			subscribeOverlayWebhooks(ctx, f, "222", quietLogger())
+			subscribeOverlayWebhooks(ctx, f, overlayCB, "222", quietLogger(), nil)
 		})
 	}()
 	wg.Wait()
@@ -368,7 +368,7 @@ func TestUnsubscribeOverlayWebhooksRechecks(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeEventSubClient{existing: all()}
-			unsubscribeOverlayWebhooks(context.Background(), f, overlayCB, "222", c.devices, c.rewards, quietLogger())
+			unsubscribeOverlayWebhooks(context.Background(), f, overlayCB, "222", c.devices, c.rewards, quietLogger(), nil)
 			if got := sorted(f.deleted); got != c.wantDeleted {
 				t.Fatalf("deleted = %s, want %s", got, c.wantDeleted)
 			}

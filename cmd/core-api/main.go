@@ -149,7 +149,12 @@ func main() {
 			api.GET("/healthz", func(c echo.Context) error {
 				return c.String(http.StatusOK, "ok")
 			})
-			routes.RegisterRoutes(svc, api)
+			// Shared overlay EventSub state: the per-broadcaster subscription
+			// lock and the confirmed-types tracker the overlay's ready frame
+			// reports. The routes and the boot reconcile below must share them.
+			overlaySubLocks := overlay.NewSubscriptionLocks()
+			overlayEnabledSubs := overlayrelay.NewEnabledSubscriptions()
+			routes.RegisterRoutes(svc, api, overlaySubLocks, overlayEnabledSubs)
 
 			// Backfill/repair overlay cheer+redemption subscriptions for every
 			// broadcaster who currently runs an overlay (holds a device token), so
@@ -159,7 +164,7 @@ func main() {
 			// Broadcasters who buy coins with channel points
 			// (channel_points_reward_id set) keep a redemption subscription even
 			// without a device.
-			go overlay.ReconcileOverlaySubscriptions(ctx, cfg, overlayrelay.NewService(svc), slots.NewChannelPointsService(svc), svc.Logger())
+			go overlay.ReconcileOverlaySubscriptions(ctx, cfg, overlayrelay.NewService(svc), slots.NewChannelPointsService(svc), overlaySubLocks, overlayEnabledSubs, svc.Logger())
 
 			// Overlay diagnostics retention: expired uploads are also pruned on
 			// every accepted upload; this covers a quiet stretch with none.

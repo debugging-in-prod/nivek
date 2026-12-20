@@ -43,8 +43,9 @@ type deviceView struct {
 //
 // subLocks is the shared per-broadcaster subscription lock
 // (NewSubscriptionLocks); routes/register.go passes the same instance to
-// mint, revoke and the currency-settings sync.
-func NewCreateDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, subLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
+// mint, revoke and the currency-settings sync. enabled is the shared tracker
+// of confirmed overlay subscription types the connect endpoint reports.
+func NewCreateDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, subLocks *overlayrelay.KeyedMutex, enabled *overlayrelay.EnabledSubscriptions) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		account, err := utilities.GetUserFromContext(c, svc.Logger())
 		if err != nil {
@@ -90,7 +91,7 @@ func NewCreateDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service,
 						svc.Logger().Errorf("overlay eventsub: create client: %v", err)
 						return
 					}
-					subscribeOverlayWebhooks(ctx, client, twitchID, svc.Logger())
+					subscribeOverlayWebhooks(ctx, client, cfg.OverlayEventSubCallbackURL, twitchID, svc.Logger(), enabled)
 				})
 			}
 		}
@@ -130,7 +131,7 @@ func NewListDevicesEndpoint(svc nivek.NivekService, relay overlayrelay.Service, 
 // NewRevokeDeviceEndpoint revokes one of the signed-in broadcaster's devices.
 // subLocks is the shared per-broadcaster subscription lock (see
 // NewCreateDeviceEndpoint).
-func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, subLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
+func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, subLocks *overlayrelay.KeyedMutex, enabled *overlayrelay.EnabledSubscriptions) echo.HandlerFunc {
 	rewards := slots.NewChannelPointsService(svc)
 	return func(c echo.Context) error {
 		account, err := utilities.GetUserFromContext(c, svc.Logger())
@@ -178,7 +179,7 @@ func NewRevokeDeviceEndpoint(svc nivek.NivekService, relay overlayrelay.Service,
 							svc.Logger().Errorf("overlay eventsub: create client: %v", err)
 							return
 						}
-						unsubscribeOverlayWebhooks(ctx, client, cfg.OverlayEventSubCallbackURL, twitchID, relay, rewards, svc.Logger())
+						unsubscribeOverlayWebhooks(ctx, client, cfg.OverlayEventSubCallbackURL, twitchID, relay, rewards, svc.Logger(), enabled)
 					})
 				}
 			}

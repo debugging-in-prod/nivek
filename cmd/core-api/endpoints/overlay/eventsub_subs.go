@@ -91,8 +91,9 @@ func newOverlayEventSubClient(cfg coreconfig.CoreAPIConfig) (twitcheventsub.Twit
 // NewSubscriptionLocks returns the per-broadcaster lock that serialises every
 // change to one broadcaster's overlay EventSub subscriptions made in response
 // to a request: subscribe on device mint, unsubscribe on device revoke, and the
-// currency-settings redemption sync. routes/register.go builds one and passes
-// the same instance to all three.
+// currency-settings redemption sync, and the boot-time reconcile. main.go
+// builds one and passes the same instance to all of them (through
+// routes.RegisterRoutes for the request-driven three).
 //
 // Without it, two of those jobs for the same broadcaster could interleave and
 // drop a subscription that is still needed: a revoke decides to delete the
@@ -126,13 +127,21 @@ func runSubscriptionJob(logger logrus.FieldLogger, name string, locks *overlayre
 	fn(ctx)
 }
 
-// createOverlaySub creates one overlay subscription and logs the outcome. A 403
-// means the broadcaster authorized before that type's scope was added (bits,
-// redemptions, followers, subscriptions) -- it self-heals when they next sign
-// in -- so it is logged and skipped, not treated as a failure. A 409 means the
+// createOverlaySub creates one overlay subscription, logs the outcome and
+// records it in enabled (nil = not tracked). A 403 means the broadcaster has
+// not granted that type's scope (bits, redemptions, followers, subscriptions),
+// usually because they authorized before it was requested, so it is logged and
+// skipped, not treated as a failure. Signing in again with the scope does not
+// create the subscription by itself: it is retried at the next core-api
+// restart (boot reconcile) or overlay device mint. A 409 means the
 // subscription already exists. Nothing here is fatal, and one type failing
 // never stops the caller creating the others.
-func createOverlaySub(ctx context.Context, client twitcheventsub.TwitchEventSubClient, subType, twitchID string, logger logrus.FieldLogger) {
+//
+// enabled gains the type only on a 2xx (Twitch accepted the create). A 403,
+// a transport error or any other failure clears it. A 409 leaves it as it was:
+// it says a subscription exists but not whether it is enabled, so the caller's
+// list (seeded before creating) is what decides.
+func createOverlaySub(ctx context.Context, client twitcheventsub.TwitchEventSubClient, subType, twitchID string, logger logrus.FieldLogger, enabled *overlayrelay.EnabledSubscriptions) {
 	var (
 		res twitcheventsub.SubscribeResult
 		err error
@@ -161,24 +170,60 @@ func createOverlaySub(ctx context.Context, client twitcheventsub.TwitchEventSubC
 	switch {
 	case err != nil:
 		logger.Errorf("overlay eventsub FAIL %s twitch_id=%s err=%v", subType, twitchID, err)
+		enabled.Set(twitchID, subType, false)
 	case res.StatusCode == http.StatusForbidden:
-		logger.Warnf("overlay eventsub %s twitch_id=%s not authorized: broadcaster must re-auth to grant %s", subType, twitchID, overlaySubScope(subType))
+		logger.Warnf("overlay eventsub %s twitch_id=%s not authorized: broadcaster must re-auth to grant %s, then it is retried at the next core-api restart or device mint", subType, twitchID, overlaySubScope(subType))
+		enabled.Set(twitchID, subType, false)
 	case res.AlreadyExists():
 		logger.Infof("overlay eventsub %s already-subscribed twitch_id=%s", subType, twitchID)
 	case res.OK():
 		logger.Infof("overlay eventsub subscribed %s twitch_id=%s status=%d", subType, twitchID, res.StatusCode)
+		enabled.Set(twitchID, subType, true)
 	default:
 		logger.Errorf("overlay eventsub FAIL %s twitch_id=%s status=%d body=%s", subType, twitchID, res.StatusCode, string(res.Body))
+		enabled.Set(twitchID, subType, false)
 	}
 }
 
+// enabledOverlayTypes returns the overlay types the list shows as enabled for
+// twitchID on the overlay callback.
+func enabledOverlayTypes(subs []twitcheventsub.EventSubSubscription, overlayCallback, twitchID string) []string {
+	var out []string
+	for _, sub := range subs {
+		if isOverlaySub(sub, overlayCallback) && sub.Status == twitcheventsub.StatusEnabled && sub.OwnerUserID() == twitchID {
+			out = append(out, sub.Type)
+		}
+	}
+	return out
+}
+
 // subscribeOverlayWebhooks ensures every overlay subscription (overlaySubTypes)
-// exists for one broadcaster on the overlay callback.
-// Idempotent (409 = already exists). Callers hold the broadcaster's
-// subscription lock (runSubscriptionJob).
-func subscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.TwitchEventSubClient, twitchID string, logger logrus.FieldLogger) {
+// exists for one broadcaster on the overlay callback, and records which are
+// enabled in enabled (nil = not tracked). Idempotent (409 = already exists).
+// Callers hold the broadcaster's subscription lock (runSubscriptionJob).
+//
+// It lists first: the types Twitch already shows enabled seed the tracked set
+// and are not created again; every other type is created. If the list fails,
+// nothing is seeded and every type is created, so only creates Twitch accepts
+// are recorded.
+func subscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, logger logrus.FieldLogger, enabled *overlayrelay.EnabledSubscriptions) {
+	already := make(map[string]bool)
+	version := enabled.Version(twitchID)
+	subs, err := client.ListEventSubSubscriptions(ctx)
+	if err != nil {
+		logger.Warnf("overlay eventsub: list before subscribe twitch_id=%s failed, creating every type: %v", twitchID, err)
+	} else {
+		types := enabledOverlayTypes(subs, overlayCallback, twitchID)
+		enabled.SeedIfUnchanged(twitchID, version, types)
+		for _, t := range types {
+			already[t] = true
+		}
+	}
 	for _, subType := range overlaySubTypes {
-		createOverlaySub(ctx, client, subType, twitchID, logger)
+		if already[subType] {
+			continue
+		}
+		createOverlaySub(ctx, client, subType, twitchID, logger, enabled)
 	}
 }
 
@@ -195,7 +240,9 @@ func subscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.TwitchE
 // again (or a failed device lookup) keeps everything. The redemption
 // subscription stays when the broadcaster buys coins with channel points
 // (keepRedemptionSubscription), which needs it with or without a device.
-func unsubscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, devices deviceChecker, rewards rewardChannels, logger logrus.FieldLogger) {
+//
+// Each type deleted is cleared from enabled (nil = not tracked).
+func unsubscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, devices deviceChecker, rewards rewardChannels, logger logrus.FieldLogger, enabled *overlayrelay.EnabledSubscriptions) {
 	subs, err := client.ListEventSubSubscriptions(ctx)
 	if err != nil {
 		logger.Errorf("overlay eventsub: list for unsubscribe twitch_id=%s: %v", twitchID, err)
@@ -225,6 +272,7 @@ func unsubscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.Twitc
 			logger.Errorf("overlay eventsub: delete %s (%s) twitch_id=%s: %v", sub.ID, sub.Type, twitchID, err)
 		} else {
 			logger.Infof("overlay eventsub: deleted %s (%s) twitch_id=%s", sub.ID, sub.Type, twitchID)
+			enabled.Set(twitchID, sub.Type, false)
 		}
 	}
 }
@@ -269,7 +317,13 @@ type rewardChannels interface {
 // If the channel-points columns are missing (ErrSchemaNotMigrated) no channel
 // can have opted in, so only devices count. Any other failure to list the
 // opted-in channels aborts the pass rather than pruning their subscriptions.
-func ReconcileOverlaySubscriptions(ctx context.Context, cfg coreconfig.CoreAPIConfig, relay overlayrelay.Service, rewards rewardChannels, logger *logrus.Logger) {
+//
+// subLocks is the same per-broadcaster subscription lock the request-driven
+// jobs use (NewSubscriptionLocks), and enabled the same tracker the connect
+// endpoint reads; main.go passes both from the instances it hands to
+// routes.RegisterRoutes. If the pass aborts before Twitch's list is read,
+// nothing is recorded, so overlays report no confirmed types.
+func ReconcileOverlaySubscriptions(ctx context.Context, cfg coreconfig.CoreAPIConfig, relay overlayrelay.Service, rewards rewardChannels, subLocks *overlayrelay.KeyedMutex, enabled *overlayrelay.EnabledSubscriptions, logger *logrus.Logger) {
 	if !overlayConfigured(cfg) {
 		return
 	}
@@ -299,7 +353,7 @@ func ReconcileOverlaySubscriptions(ctx context.Context, cfg coreconfig.CoreAPICo
 		return
 	}
 
-	reconcileSubscriptions(ctx, client, cfg.OverlayEventSubCallbackURL, ids, rewardIDs, logger)
+	reconcileSubscriptions(ctx, client, cfg.OverlayEventSubCallbackURL, ids, rewardIDs, logger, subLocks, enabled)
 }
 
 // listRewardChannels returns the broadcasters who buy coins with channel
@@ -326,7 +380,34 @@ func listRewardChannels(ctx context.Context, rewards rewardChannels, logger logr
 // create the missing subs (every overlay type for activeIDs, the redemption
 // type for rewardIDs) and prune overlay subs no broadcaster needs. Split out so
 // it can be tested with a fake client.
-func reconcileSubscriptions(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback string, activeIDs, rewardIDs []string, logger logrus.FieldLogger) {
+//
+// It also records the enabled types per broadcaster in tracked (nil = not
+// tracked): the types the list shows enabled seed each wanted broadcaster's
+// set, then each create and prune updates it. Each broadcaster's seed,
+// creates and prunes run under their subscription lock (subLocks; nil = no
+// locking, for tests), so they never interleave with a device mint, revoke or
+// settings save for the same broadcaster. The list is read once, before any
+// lock, so the seed is applied only if nothing was recorded for that
+// broadcaster since (EnabledSubscriptions.SeedIfUnchanged).
+func reconcileSubscriptions(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback string, activeIDs, rewardIDs []string, logger logrus.FieldLogger, subLocks *overlayrelay.KeyedMutex, tracked *overlayrelay.EnabledSubscriptions) {
+	lock := func(id string) func() {
+		if subLocks == nil {
+			return func() {}
+		}
+		return subLocks.Lock(id)
+	}
+
+	// Versions are read before listing, so a write made while the list is
+	// stale makes the seed below skip that broadcaster.
+	versions := make(map[string]uint64)
+	for _, ids := range [][]string{activeIDs, rewardIDs} {
+		for _, id := range ids {
+			if _, seen := versions[id]; !seen && id != "" {
+				versions[id] = tracked.Version(id)
+			}
+		}
+	}
+
 	existing, err := client.ListEventSubSubscriptions(ctx)
 	if err != nil {
 		logger.Errorf("overlay reconcile: list subscriptions: %v", err)
@@ -336,9 +417,11 @@ func reconcileSubscriptions(ctx context.Context, client twitcheventsub.TwitchEve
 	// Index the enabled overlay subs already present, keyed by broadcaster+type,
 	// so we only POST creates for genuinely missing ones.
 	enabled := make(map[string]bool)
+	enabledByID := make(map[string][]string)
 	for _, sub := range existing {
 		if isOverlaySub(sub, overlayCallback) && sub.Status == twitcheventsub.StatusEnabled {
 			enabled[sub.OwnerUserID()+"|"+sub.Type] = true
+			enabledByID[sub.OwnerUserID()] = append(enabledByID[sub.OwnerUserID()], sub.Type)
 		}
 	}
 
@@ -362,12 +445,27 @@ func reconcileSubscriptions(ctx context.Context, client twitcheventsub.TwitchEve
 		add(id, overlayrelay.SubTypeRedemption)
 	}
 
+	// Group the wanted keys by broadcaster, keeping creation order, so each
+	// broadcaster's seed and creates run under one hold of their lock.
+	var idOrder []string
+	byID := make(map[string][]string)
 	for _, k := range order {
-		if enabled[k] {
-			continue
-		}
 		id, subType, _ := strings.Cut(k, "|")
-		createOverlaySub(ctx, client, subType, id, logger)
+		if _, seen := byID[id]; !seen {
+			idOrder = append(idOrder, id)
+		}
+		byID[id] = append(byID[id], subType)
+	}
+	for _, id := range idOrder {
+		unlock := lock(id)
+		tracked.SeedIfUnchanged(id, versions[id], enabledByID[id])
+		for _, subType := range byID[id] {
+			if enabled[id+"|"+subType] {
+				continue
+			}
+			createOverlaySub(ctx, client, subType, id, logger, tracked)
+		}
+		unlock()
 	}
 
 	// Prune overlay subs nobody needs.
@@ -375,11 +473,14 @@ func reconcileSubscriptions(ctx context.Context, client twitcheventsub.TwitchEve
 		if !isOverlaySub(sub, overlayCallback) || want[sub.OwnerUserID()+"|"+sub.Type] {
 			continue
 		}
+		unlock := lock(sub.OwnerUserID())
 		if err := client.DeleteEventSubSubscription(ctx, sub.ID); err != nil {
 			logger.Errorf("overlay reconcile: prune %s (%s) broadcaster=%s: %v", sub.ID, sub.Type, sub.OwnerUserID(), err)
 		} else {
 			logger.Infof("overlay reconcile: pruned %s (%s) broadcaster=%s", sub.ID, sub.Type, sub.OwnerUserID())
+			tracked.Set(sub.OwnerUserID(), sub.Type, false)
 		}
+		unlock()
 	}
 
 	logger.Infof("overlay reconcile: complete for %d broadcaster(s) with active devices, %d buying coins with channel points", len(activeIDs), len(rewardIDs))
@@ -401,9 +502,10 @@ type deviceChecker interface {
 //
 // The subscription uses the app token; Twitch accepts it only if the
 // broadcaster granted channel:read:redemptions at sign-in (requested since the
-// overlay relay shipped). A 403 is logged and the broadcaster must sign in
-// again; the boot-time reconcile retries.
-func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay.Service, subLocks *overlayrelay.KeyedMutex) func(channelTwitchID string) {
+// overlay relay shipped). A 403 is logged; the broadcaster must sign in again
+// to grant it, and the subscription is then created by the next settings save,
+// boot-time reconcile or device mint (sign-in alone does not create it).
+func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay.Service, subLocks *overlayrelay.KeyedMutex, enabled *overlayrelay.EnabledSubscriptions) func(channelTwitchID string) {
 	rewards := slots.NewChannelPointsService(svc)
 	return func(channelTwitchID string) {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
@@ -416,7 +518,7 @@ func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay
 				svc.Logger().Errorf("channel points eventsub: create client: %v", err)
 				return
 			}
-			syncRedemptionSubscription(ctx, client, cfg.OverlayEventSubCallbackURL, channelTwitchID, rewards, relay, svc.Logger())
+			syncRedemptionSubscription(ctx, client, cfg.OverlayEventSubCallbackURL, channelTwitchID, rewards, relay, svc.Logger(), enabled)
 		})
 	}
 }
@@ -429,14 +531,16 @@ func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay
 // changes nothing: a missing subscription is created by the next save or boot
 // reconcile, and an unneeded one only delivers redemptions that credit
 // nothing.
-func syncRedemptionSubscription(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, rewards rewardChannels, devices deviceChecker, logger logrus.FieldLogger) {
+//
+// The create and each delete are recorded in enabled (nil = not tracked).
+func syncRedemptionSubscription(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, rewards rewardChannels, devices deviceChecker, logger logrus.FieldLogger, enabled *overlayrelay.EnabledSubscriptions) {
 	configured, err := rewards.RewardConfigured(ctx, twitchID)
 	if err != nil {
 		logger.Warnf("channel points eventsub: settings lookup for %s failed, subscription unchanged: %v", twitchID, err)
 		return
 	}
 	if configured {
-		createOverlaySub(ctx, client, overlayrelay.SubTypeRedemption, twitchID, logger)
+		createOverlaySub(ctx, client, overlayrelay.SubTypeRedemption, twitchID, logger, enabled)
 		return
 	}
 
@@ -477,6 +581,7 @@ func syncRedemptionSubscription(ctx context.Context, client twitcheventsub.Twitc
 			logger.Errorf("channel points eventsub: delete %s twitch_id=%s: %v", sub.ID, twitchID, err)
 		} else {
 			logger.Infof("channel points eventsub: deleted %s twitch_id=%s: channel points off and no overlay device", sub.ID, twitchID)
+			enabled.Set(twitchID, sub.Type, false)
 		}
 	}
 }

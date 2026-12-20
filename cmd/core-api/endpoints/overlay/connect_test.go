@@ -23,6 +23,13 @@ type fakeConnectRelay struct {
 	goalErr  error
 	goalUser int
 	goalNow  time.Time
+	// twitchID and twitchErr answer BroadcasterTwitchID.
+	twitchID  string
+	twitchErr error
+}
+
+func (f *fakeConnectRelay) BroadcasterTwitchID(int) (string, error) {
+	return f.twitchID, f.twitchErr
 }
 
 func (f *fakeConnectRelay) AuthenticateDevice(token string) (*overlayrelay.Device, error) {
@@ -86,8 +93,14 @@ func TestGoalStateFrame(t *testing.T) {
 // dialConnect starts the connect handler and completes a hello.
 func dialConnect(t *testing.T, relay *fakeConnectRelay, since int64) (*websocket.Conn, context.Context) {
 	t.Helper()
+	return dialConnectEnabled(t, relay, nil, since)
+}
+
+// dialConnectEnabled is dialConnect with a subscription tracker.
+func dialConnectEnabled(t *testing.T, relay *fakeConnectRelay, enabled *overlayrelay.EnabledSubscriptions, since int64) (*websocket.Conn, context.Context) {
+	t.Helper()
 	e := echo.New()
-	e.GET("/connect", connectHandler(quietLogger(), relay, overlayrelay.NewRegistry(), func() time.Time { return connectTestNow }))
+	e.GET("/connect", connectHandler(quietLogger(), relay, overlayrelay.NewRegistry(), enabled, func() time.Time { return connectTestNow }))
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
 

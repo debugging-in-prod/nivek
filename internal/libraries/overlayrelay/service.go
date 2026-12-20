@@ -80,6 +80,11 @@ type Service interface {
 	// (Redemptions are also kept for broadcasters who buy coins with channel
 	// points; core-api adds those from the slots settings.)
 	BroadcastersWithActiveDevices() ([]string, error)
+
+	// BroadcasterTwitchID returns the Twitch id of a local user, "" when the
+	// user has none. The connect endpoint uses it to look up the overlay
+	// subscription types confirmed for the broadcaster (EnabledSubscriptions).
+	BroadcasterTwitchID(userID int) (string, error)
 }
 
 type service struct {
@@ -264,6 +269,17 @@ func (s *service) BroadcastersWithActiveDevices() ([]string, error) {
 		return nil, fmt.Errorf("broadcasters with active devices: %w", err)
 	}
 	return ids, nil
+}
+
+func (s *service) BroadcasterTwitchID(userID int) (string, error) {
+	u, err := s.users.GetUserById(userID)
+	if err != nil {
+		return "", fmt.Errorf("broadcaster twitch id for user %d: %w", userID, err)
+	}
+	if u.TwitchID == nil {
+		return "", nil
+	}
+	return strings.TrimSpace(*u.TwitchID), nil
 }
 
 // EventsAfter returns the backlog an overlay missed, oldest first.

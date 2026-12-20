@@ -42,14 +42,19 @@ const (
 // Authentication is a device token in the first frame rather than a header or
 // cookie: the client is a desktop application, not a browser, and this keeps
 // the credential out of request logs and proxy access logs.
-func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry) echo.HandlerFunc {
-	return connectHandler(svc.Logger(), relay, registry, time.Now)
+//
+// The "ready" frame carries enabled_subscription_types: the overlay EventSub
+// types Twitch confirmed for this broadcaster (enabled, shared with the
+// subscription code), so the overlay can get any other kind elsewhere.
+func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, enabled *overlayrelay.EnabledSubscriptions) echo.HandlerFunc {
+	return connectHandler(svc.Logger(), relay, registry, enabled, time.Now)
 }
 
 // connectRelay is the part of overlayrelay.Service the connect handler uses.
 type connectRelay interface {
 	AuthenticateDevice(token string) (*overlayrelay.Device, error)
 	EventsAfter(userID int, since int64, limit int) ([]overlayrelay.Event, error)
+	BroadcasterTwitchID(userID int) (string, error)
 	goalStateSource
 }
 
@@ -60,7 +65,7 @@ type goalStateSource interface {
 
 // connectHandler is NewConnectEndpoint with its dependencies injected, so
 // tests can drive it without a database.
-func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *overlayrelay.Registry, now func() time.Time) echo.HandlerFunc {
+func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *overlayrelay.Registry, enabled *overlayrelay.EnabledSubscriptions, now func() time.Time) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		// core-api sets ReadTimeout/WriteTimeout on its http.Server for the
 		// REST surface. Those deadlines are already on the underlying
@@ -205,7 +210,7 @@ func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *ove
 				return nil
 			}
 		}
-		if err := writeFrame(ctx, conn, overlayrelay.ServerFrame{Type: overlayrelay.MsgReady}); err != nil {
+		if err := writeFrame(ctx, conn, readyFrame(logger, relay, enabled, device.UserId)); err != nil {
 			return nil
 		}
 
@@ -267,6 +272,27 @@ func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *ove
 			}
 		}
 	}
+}
+
+// readyFrame builds the "ready" frame for a user, with the overlay EventSub
+// types Twitch confirmed for their broadcaster in EnabledSubscriptionTypes. It
+// is read when ready is sent, after replay, so it is as fresh as possible.
+// Nothing confirmed (no reconcile yet for the broadcaster, a failed Twitch
+// list, a user with no Twitch id, or a failed lookup, which is logged) leaves
+// the field out: the overlay must then not count on any EventSub kind from
+// nivek.
+func readyFrame(logger logrus.FieldLogger, relay connectRelay, enabled *overlayrelay.EnabledSubscriptions, userID int) overlayrelay.ServerFrame {
+	frame := overlayrelay.ServerFrame{Type: overlayrelay.MsgReady}
+	if enabled == nil {
+		return frame
+	}
+	twitchID, err := relay.BroadcasterTwitchID(userID)
+	if err != nil {
+		logger.Warnf("overlay connect: twitch id for user %d, ready frame lists no subscription types: %v", userID, err)
+		return frame
+	}
+	frame.EnabledSubscriptionTypes = enabled.Enabled(twitchID)
+	return frame
 }
 
 // goalStateFrame builds the after-ready goal state frame for a user: the

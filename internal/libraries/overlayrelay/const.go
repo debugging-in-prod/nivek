@@ -377,7 +377,15 @@ type ClientFrame struct {
 // ServerFrame is anything the relay sends down. Event is set only for
 // MsgEvent frames -- it is a named field rather than an embedded one because
 // encoding/json cannot marshal a nil embedded struct pointer.
+//
+// EnabledSubscriptionTypes is set only on the MsgReady frame: the overlay
+// EventSub subscription types Twitch has confirmed enabled for this
+// broadcaster (see EnabledSubscriptions), sorted. It is omitted when none are
+// confirmed, including before the first reconcile for the broadcaster, so an
+// overlay must treat a missing type as "not delivered by nivek". Overlays that
+// predate it ignore the unknown field.
 type ServerFrame struct {
-	Type  string `json:"type"`
-	Event *Event `json:"event,omitempty"`
+	Type                     string   `json:"type"`
+	Event                    *Event   `json:"event,omitempty"`
+	EnabledSubscriptionTypes []string `json:"enabled_subscription_types,omitempty"`
 }

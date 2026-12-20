@@ -121,6 +121,23 @@ func notificationBroadcaster(n notification) (string, error) {
 	}
 }
 
+// RevokedSubscription returns the type and broadcaster of the subscription a
+// verified revocation message names. The broadcaster is broadcaster_user_id,
+// or to_broadcaster_user_id for an incoming channel.raid. Either may be ""
+// when the body does not carry it.
+func RevokedSubscription(rawBody []byte) (subType, broadcasterID string, err error) {
+	var n notification
+	if err := json.Unmarshal(rawBody, &n); err != nil {
+		return "", "", fmt.Errorf("decode revocation: %w", err)
+	}
+	cond := n.Subscription.Condition
+	broadcasterID = cond.BroadcasterUserID
+	if broadcasterID == "" {
+		broadcasterID = cond.ToBroadcasterUserID
+	}
+	return n.Subscription.Type, broadcasterID, nil
+}
+
 // ParseNotification converts a verified notification into the shape the log
 // stores. The payload is narrowed to the fields an overlay uses rather than
 // stored whole, so the wire contract with the overlay does not silently change
