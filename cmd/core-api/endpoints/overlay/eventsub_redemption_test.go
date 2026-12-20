@@ -136,7 +136,7 @@ func signedRequest(messageID, subType, body string) *http.Request {
 
 func serveEventSub(t *testing.T, relay *fakeIngester, pusher *fakePusher, credits redemptionCreditor, req *http.Request) int {
 	t.Helper()
-	h := eventSubHandler(func() (string, bool) { return testEventSubSecret, true }, quietLogger(), relay, pusher, overlayrelay.NewKeyedMutex(), credits)
+	h := eventSubHandler(func() (string, bool) { return testEventSubSecret, true }, quietLogger(), relay, pusher, overlayrelay.NewKeyedMutex(), credits, nil)
 	rec := httptest.NewRecorder()
 	if err := h(echo.New().NewContext(req, rec)); err != nil {
 		t.Fatalf("handler returned error: %v", err)

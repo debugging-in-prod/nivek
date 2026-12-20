@@ -324,7 +324,9 @@ func TestExtensionGoalCacheBounded(t *testing.T) {
 // TestExtensionGoalRouteRegistered guards register.go: the panel route is a
 // GET outside the session and bot-HMAC middleware (the viewer has neither; the
 // handler verifies the Extension token itself), and the mint, revoke and
-// settings-sync hooks share one subscription lock instance.
+// settings-sync hooks share one subscription lock instance. Those hooks, the
+// webhook and the connect endpoint also share one enabled-types tracker, and
+// main.go hands the same lock and tracker to the boot reconcile.
 func TestExtensionGoalRouteRegistered(t *testing.T) {
 	src, err := os.ReadFile("../../routes/register.go")
 	if err != nil {
@@ -335,12 +337,30 @@ func TestExtensionGoalRouteRegistered(t *testing.T) {
 		t.Error("register.go must register GetOverlayExtensionGoal as a plain GET (no authenticated/botAuth middleware)")
 	}
 	for _, want := range []string{
-		`overlay.NewCreateDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks)`,
-		`overlay.NewRevokeDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks)`,
-		`overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay, overlaySubLocks)`,
+		`overlay.NewCreateDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks, overlayEnabledSubs)`,
+		`overlay.NewRevokeDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks, overlayEnabledSubs)`,
+		`overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay, overlaySubLocks, overlayEnabledSubs)`,
+		`overlay.NewEventSubEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks, overlayEnabledSubs)`,
+		`overlay.NewConnectEndpoint(svc, overlayRelay, overlayRegistry, overlayEnabledSubs)`,
 	} {
 		if !strings.Contains(string(src), want) {
-			t.Errorf("register.go must pass the shared subscription lock: %s", want)
+			t.Errorf("register.go must pass the shared subscription lock and tracker: %s", want)
+		}
+	}
+	if strings.Contains(string(src), "NewSubscriptionLocks()") || strings.Contains(string(src), "NewEnabledSubscriptions()") {
+		t.Error("register.go must use the lock and tracker main.go passes in, not build its own")
+	}
+
+	mainSrc, err := os.ReadFile("../../main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`routes.RegisterRoutes(svc, api, overlaySubLocks, overlayEnabledSubs)`,
+		`overlaySubLocks, overlayEnabledSubs, svc.Logger())`,
+	} {
+		if !strings.Contains(string(mainSrc), want) {
+			t.Errorf("main.go must share the lock and tracker with the boot reconcile: %s", want)
 		}
 	}
 }

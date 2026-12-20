@@ -36,6 +36,8 @@ type fakeEventSubClient struct {
 	// simulate one type failing (403, 409, 5xx, transport error).
 	typeResults map[string]twitcheventsub.SubscribeResult
 	typeErrs    map[string]error
+	// listErr makes ListEventSubSubscriptions fail.
+	listErr error
 }
 
 func (f *fakeEventSubClient) record(subType, id string) (twitcheventsub.SubscribeResult, error) {
@@ -70,6 +72,9 @@ func (f *fakeEventSubClient) SubscribeChannelRaidIncoming(_ context.Context, id 
 }
 
 func (f *fakeEventSubClient) ListEventSubSubscriptions(context.Context) ([]twitcheventsub.EventSubSubscription, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	return f.existing, nil
 }
 
@@ -150,7 +155,7 @@ func TestOverlayConfigured(t *testing.T) {
 func TestReconcileCreatesMissing(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger(), nil, nil)
 
 	if got, want := sorted(f.created), sorted(allTypesFor("111")); got != want {
 		t.Fatalf("created = %s, want all overlay types for 111: %s", got, want)
@@ -212,14 +217,14 @@ func TestReconcileRaidSubscriptionKeyedOnToBroadcaster(t *testing.T) {
 		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
 		existing:  enabledAllTypes("111"),
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger(), nil, nil)
 	if len(f.created) != 0 || len(f.deleted) != 0 {
 		t.Fatalf("created = %v deleted = %v, want nothing", f.created, f.deleted)
 	}
 
 	// Without a device the raid subscription is pruned like the others.
 	f = &fakeEventSubClient{existing: []twitcheventsub.EventSubSubscription{raid}}
-	reconcileSubscriptions(context.Background(), f, overlayCB, nil, nil, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, nil, nil, quietLogger(), nil, nil)
 	if got := sorted(f.deleted); got != "[raid111]" {
 		t.Fatalf("deleted = %s, want [raid111]", got)
 	}
@@ -240,7 +245,7 @@ func TestSubscribeOverlayWebhooksFailuresAreNotFatal(t *testing.T) {
 		},
 		typeErrs: map[string]error{overlayrelay.SubTypeCheer: errors.New("dial tcp: timeout")},
 	}
-	subscribeOverlayWebhooks(context.Background(), f, "111", quietLogger())
+	subscribeOverlayWebhooks(context.Background(), f, overlayCB, "111", quietLogger(), nil)
 	if got, want := sorted(f.created), sorted(allTypesFor("111")); got != want {
 		t.Fatalf("attempted = %s, want every type attempted: %s", got, want)
 	}
@@ -271,7 +276,7 @@ func TestUnsubscribeOverlayWebhooksDeletesNewTypes(t *testing.T) {
 	t.Parallel()
 	existing := append(enabledAllTypes("111"), enabledAllTypes("999")...)
 	f := &fakeEventSubClient{existing: existing}
-	unsubscribeOverlayWebhooks(context.Background(), f, overlayCB, "111", fakeDevices{}, &fakeRewards{}, quietLogger())
+	unsubscribeOverlayWebhooks(context.Background(), f, overlayCB, "111", fakeDevices{}, &fakeRewards{}, quietLogger(), nil)
 	var want []string
 	for _, subType := range overlaySubTypes {
 		want = append(want, subType+"-111")
@@ -287,7 +292,7 @@ func TestReconcileSkipsAlreadyEnabled(t *testing.T) {
 		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
 		existing:  enabledAllTypes("111"),
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger(), nil, nil)
 	if len(f.created) != 0 {
 		t.Fatalf("nothing should be created when all enabled subs exist, got %v", f.created)
 	}
@@ -305,7 +310,7 @@ func TestReconcileRecreatesDisabled(t *testing.T) {
 		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
 		existing:  existing,
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger(), nil, nil)
 	if len(f.created) != 1 || f.created[0] != overlayrelay.SubTypeCheer+"|111" {
 		t.Fatalf("expected only the disabled cheer to be recreated, got %v", f.created)
 	}
@@ -326,7 +331,7 @@ func TestReconcilePrunesOrphans(t *testing.T) {
 			sub("keep", overlayrelay.SubTypeCheer, "111", overlayCB, twitcheventsub.StatusEnabled),
 		},
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger(), nil, nil)
 	if len(f.deleted) != 1 || f.deleted[0] != "orphan" {
 		t.Fatalf("expected only the orphan pruned, got %v", f.deleted)
 	}
@@ -344,7 +349,7 @@ func TestReconcileNeverTouchesBotSubs(t *testing.T) {
 			sub("botcheer", overlayrelay.SubTypeCheer, "999", botCB, twitcheventsub.StatusEnabled),
 		},
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger(), nil, nil)
 	if len(f.deleted) != 0 {
 		t.Fatalf("bot subscriptions must never be deleted, got %v", f.deleted)
 	}
@@ -396,7 +401,7 @@ func sorted(in []string) string {
 func TestReconcileRewardOnlyBroadcasterGetsRedemptionOnly(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
-	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger(), nil, nil)
 	if got := sorted(f.created); got != "["+overlayrelay.SubTypeRedemption+"|222]" {
 		t.Fatalf("created = %s, want only the redemption sub for 222", got)
 	}
@@ -409,7 +414,7 @@ func TestReconcileRewardOnlyBroadcasterGetsRedemptionOnly(t *testing.T) {
 func TestReconcileDeviceAndRewardNoDuplicates(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
-	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, []string{"111"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, []string{"111"}, quietLogger(), nil, nil)
 	want := sorted(allTypesFor("111"))
 	if got := sorted(f.created); got != want {
 		t.Fatalf("created = %s, want %s", got, want)
@@ -430,7 +435,7 @@ func TestReconcilePrunesPerType(t *testing.T) {
 			sub("red333", overlayrelay.SubTypeRedemption, "333", overlayCB, twitcheventsub.StatusEnabled),
 		},
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger(), nil, nil)
 	if got := sorted(f.deleted); got != "[cheer222 pu222 red333]" {
 		t.Fatalf("deleted = %s", got)
 	}
@@ -449,7 +454,7 @@ func TestReconcileRecreatesDisabledRewardSub(t *testing.T) {
 			sub("red222", overlayrelay.SubTypeRedemption, "222", overlayCB, "authorization_revoked"),
 		},
 	}
-	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger())
+	reconcileSubscriptions(context.Background(), f, overlayCB, nil, []string{"222"}, quietLogger(), nil, nil)
 	if got := sorted(f.created); got != "["+overlayrelay.SubTypeRedemption+"|222]" || len(f.deleted) != 0 {
 		t.Fatalf("created = %s deleted = %v", got, f.deleted)
 	}
@@ -502,7 +507,7 @@ func TestSyncRedemptionSubscription(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}, existing: existing()}
-			syncRedemptionSubscription(context.Background(), f, overlayCB, "222", c.rewards, c.devices, quietLogger())
+			syncRedemptionSubscription(context.Background(), f, overlayCB, "222", c.rewards, c.devices, quietLogger(), nil)
 			if got := sorted(f.created); got != c.wantCreated {
 				t.Fatalf("created = %s, want %s", got, c.wantCreated)
 			}

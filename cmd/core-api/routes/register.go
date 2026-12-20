@@ -26,22 +26,32 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
 )
 
-func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
+// RegisterRoutes mounts every core-api route. overlaySubLocks and
+// overlayEnabledSubs are process-local overlay EventSub state that main.go
+// also hands to the boot-time ReconcileOverlaySubscriptions, so both must be
+// the same instances here: overlaySubLocks is the per-broadcaster lock for
+// every change to a broadcaster's overlay subscriptions (see
+// overlay.NewSubscriptionLocks), and overlayEnabledSubs records which overlay
+// subscription types Twitch confirmed per broadcaster, reported in the
+// overlay's ready frame and pushed to a connected overlay as a
+// "subscriptions" frame whenever it changes.
+func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *overlayrelay.KeyedMutex, overlayEnabledSubs *overlayrelay.EnabledSubscriptions) {
 	// Overlay relay. The registry is process-local shared state: the EventSub
 	// webhook writes to it and the websocket endpoint reads from it, so every
 	// overlay route must be handed the same instance.
 	overlayRelay := overlayrelay.NewService(svc)
 	overlayRegistry := overlayrelay.NewRegistry()
+	// Every change to a broadcaster's confirmed overlay subscription types
+	// (boot reconcile, device mint/revoke, settings save, webhook
+	// verification, revocation) reaches their connected overlay as a
+	// "subscriptions" frame. PushSubscriptions never blocks, as OnChange
+	// requires.
+	overlayEnabledSubs.OnChange(overlayRegistry.PushSubscriptions)
 	// One per-broadcaster append+push lock for every overlay event producer
 	// (EventSub webhook, Bits extension, !slots spins). Separate locks per
 	// producer would let two of them push seq N+1 before seq N for the same
 	// broadcaster, and the overlay's cursor would then skip seq N.
 	overlayIngestLocks := overlayrelay.NewKeyedMutex()
-	// One per-broadcaster lock for every request-driven change to a
-	// broadcaster's overlay EventSub subscriptions (device mint, device revoke,
-	// currency-settings redemption sync), so they cannot interleave and drop a
-	// subscription that is still needed.
-	overlaySubLocks := overlay.NewSubscriptionLocks()
 
 	e.GET(apilib.HelloWorld, endpoints.NewIndexEndpoint(svc))
 
@@ -87,8 +97,8 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.DELETE(apilib.DeletePromo, promoEp.NewDeletePromoEndpoint(svc), authenticated)
 
 	e.GET(apilib.GetOverlayDevices, overlay.NewListDevicesEndpoint(svc, overlayRelay, overlayRegistry), authenticated)
-	e.POST(apilib.PostCreateOverlayDevice, overlay.NewCreateDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks), authenticated)
-	e.DELETE(apilib.DeleteOverlayDevice, overlay.NewRevokeDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks), authenticated)
+	e.POST(apilib.PostCreateOverlayDevice, overlay.NewCreateDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks, overlayEnabledSubs), authenticated)
+	e.DELETE(apilib.DeleteOverlayDevice, overlay.NewRevokeDeviceEndpoint(svc, overlayRelay, overlayRegistry, overlaySubLocks, overlayEnabledSubs), authenticated)
 	e.GET(apilib.GetOverlayDownload, overlay.NewDownloadEndpoint(svc), authenticated)
 
 	e.GET(apilib.GetChannelCustomCommands, channelcmd.NewListCustomEndpoint(svc), authenticated)
@@ -116,7 +126,7 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	e.GET(apilib.GetCurrencySettings, currencyEp.NewGetSettingsEndpoint(svc), authenticated)
 	// A save also syncs the channel's redemption EventSub subscription
 	// (channel points buy coins without an overlay device), in the background.
-	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc, overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay, overlaySubLocks)), authenticated)
+	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc, overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay, overlaySubLocks, overlayEnabledSubs)), authenticated)
 
 	// Public DF dashboard and HMAC-authenticated ingest.
 	e.GET(apilib.GetDFSnapshot, df.NewGetSnapshotEndpoint(svc))
@@ -125,7 +135,7 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// Public: Twitch authenticates by signing the message, not by session, so
 	// this route stays outside the JWT middleware and the credentialed CORS
 	// policy.
-	e.POST(apilib.PostOverlayEventSub, overlay.NewEventSubEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks))
+	e.POST(apilib.PostOverlayEventSub, overlay.NewEventSubEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks, overlayEnabledSubs))
 	// Public: the caller is a viewer's browser posting a Twitch-signed Bits
 	// receipt, not a session. Its cross-origin browser POST needs the extension
 	// origin allowed in the CORS policy (opened in main.go when configured).
@@ -137,7 +147,7 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group) {
 	// Authenticated by device token inside the websocket handshake rather than
 	// by session cookie: the client is a desktop app, and this keeps the
 	// credential out of proxy access logs.
-	e.GET(apilib.GetOverlayConnect, overlay.NewConnectEndpoint(svc, overlayRelay, overlayRegistry))
+	e.GET(apilib.GetOverlayConnect, overlay.NewConnectEndpoint(svc, overlayRelay, overlayRegistry, overlayEnabledSubs))
 	// Authenticated in the handler by the overlay device token (bearer
 	// header), not by session: the caller is the desktop overlay app sending
 	// a sanitized diagnostics log. Rate limited per device; bounded retention.

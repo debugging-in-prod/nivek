@@ -65,8 +65,9 @@ Overlay opens the socket and sends its cursor:
 {"type":"hello","token":"rsov_…","since":411}
 ```
 
-The relay replays everything after `since`, then sends `{"type":"ready"}`, then
-streams live:
+The relay replays everything after `since`, then sends a `ready` frame (see
+[Enabled subscription types](#enabled-subscription-types) for its `enabled_subscription_types`
+field), then streams live:
 
 ```json
 {"type":"event","event":{"seq":412,"kind":"cheer","id":"a1b2…","ts":"…",
@@ -452,6 +453,68 @@ sequenced ones its cursor still advances, so nothing is replayed again; the
 seq-0 state frame leaves the cursor alone. The `hello`/backlog/`ready` sequence
 and every existing frame are unchanged.
 
+### Enabled subscription types
+
+nivek tells the overlay which overlay EventSub subscription types Twitch has
+confirmed for the broadcaster, so the overlay can take any other kind (say
+`channel.follow` after a 403 because the broadcaster never granted
+`moderator:read:followers`) from its own source instead. A type counts as
+confirmed only when Twitch lists it with status `enabled`, when nivek answers
+its `webhook_callback_verification`, or when a notification arrives for it. A
+create that Twitch answers with 202 does **not** count: that subscription is
+still `webhook_callback_verification_pending`. A 403, a failed create, a
+revocation, or a delete (device revoke, channel points off, boot prune) takes
+the type out.
+
+**In `ready`.** The `ready` frame carries the set as `enabled_subscription_types`,
+sorted:
+
+```json
+{"type":"ready","enabled_subscription_types":["channel.cheer","channel.raid"]}
+```
+
+- Once nivek knows anything for the broadcaster the field is always present,
+  and may be `[]` (nivek confirms none).
+- The field is left out while nothing is known yet: before the boot reconcile
+  reaches the broadcaster, when Twitch's subscription list failed, or when the
+  broadcaster's Twitch id could not be looked up. The frame is then the plain
+  `{"type":"ready"}` older overlays already parse.
+- Whether the field is missing or present, a type that is not listed means
+  "not delivered by nivek".
+
+**The `subscriptions` frame.** Whenever the set changes while the overlay is
+connected, the relay sends:
+
+```json
+{"type":"subscriptions","enabled_subscription_types":["channel.cheer","channel.raid"]}
+```
+
+- `enabled_subscription_types` is always present, sorted, and `[]` when empty. Each
+  frame is the whole set, not a delta: the latest frame replaces whatever the
+  overlay had from `ready` or an earlier `subscriptions` frame.
+- It is sent only when the set actually changes, or when the broadcaster goes
+  from unknown to known (so an overlay that connected before the boot
+  reconcile finished hears about it without reconnecting). It comes from the
+  boot reconcile, device mint and revoke, a settings save, a webhook
+  verification, a notification for a type not yet recorded, and a revocation.
+  A write that leaves the set as it was sends nothing.
+- It has no `seq`, no `id` and no `event`. It is never stored or replayed,
+  and it must not move the cursor or count as an ack.
+- It goes through the same outbox as live events. A change during replay is
+  held and sent after `ready` (which already reflects it), so it never lands
+  in the middle of the backlog. If the outbox is full the relay drops the
+  connection, as it does for events, and the `ready` frame on reconnect
+  carries the current set.
+- Implementation: `EnabledSubscriptions.OnChange` in
+  `internal/libraries/overlayrelay/enabled_subs.go` calls
+  `Registry.PushSubscriptions` (wired in `routes.RegisterRoutes`), which
+  never blocks and starts no goroutines.
+
+**Older overlays.** An overlay that only knows `ready`, `event` and `pong`
+ignores the unknown `enabled_subscription_types` field on `ready` and the unknown
+`subscriptions` frame type. Neither carries a `seq`, so its cursor, replay and
+dedup are unaffected.
+
 ### Client frames
 
 Client may send `{"type":"ping"}` (answered with `pong`) and
@@ -538,6 +601,15 @@ and secret, separate from the bot's own subscriptions:
   `channel:read:subscriptions`; raids need none) is logged with the missing
   scope and skipped, a 409 is logged as already subscribed, and any other
   error is logged; the remaining types are still created.
+- A 403 does not heal when the broadcaster signs in again: sign-in does not
+  create overlay subscriptions. After they re-authorize with the missing
+  scope, the subscription is created at the next core-api restart (boot
+  reconcile) or overlay device mint (the redemption type also on the next
+  Currency & Slots settings save).
+- A create Twitch accepts (202) is `webhook_callback_verification_pending`;
+  the type is reported to the overlay as enabled only once the overlay
+  callback answers Twitch's verification (see
+  [Enabled subscription types](#enabled-subscription-types)).
 - A redemption for a broadcaster with no active device is credited as coins
   but not written to the relay log (there is no overlay to feed, and a device
   minted later must not replay it).
@@ -567,6 +639,8 @@ still advances for sequenced events.
   overlay's own Twitch client) is a separate overlay PR.
 - Broadcasters authorised before `bits:read`, `channel:read:redemptions`,
   `moderator:read:followers` and `channel:read:subscriptions` were added to
-  the OAuth scope string hold tokens without them and must sign in again. A 403 from subscription creation is logged and skipped (it heals when
-  they next sign in); `cmd/eventsub-healthcheck` is the natural place to detect
-  it proactively.
+  the OAuth scope string hold tokens without them and must sign in again. A
+  403 from subscription creation is logged and skipped. Signing in again does
+  not create the subscription by itself: it is retried at the next core-api
+  restart (boot reconcile) or overlay device mint. `cmd/eventsub-healthcheck`
+  is the natural place to detect it proactively.

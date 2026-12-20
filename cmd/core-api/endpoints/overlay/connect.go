@@ -42,14 +42,22 @@ const (
 // Authentication is a device token in the first frame rather than a header or
 // cookie: the client is a desktop application, not a browser, and this keeps
 // the credential out of request logs and proxy access logs.
-func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry) echo.HandlerFunc {
-	return connectHandler(svc.Logger(), relay, registry, time.Now)
+//
+// The "ready" frame carries enabled_subscription_types: the overlay EventSub types
+// Twitch confirmed for this broadcaster (enabled, shared with the subscription
+// code), so the overlay can get any other kind elsewhere. Every later change
+// to that set reaches the connected overlay as an unsequenced "subscriptions"
+// frame (enabled.OnChange -> Registry.PushSubscriptions, wired in
+// routes.RegisterRoutes), through the same outbox as live events.
+func NewConnectEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, enabled *overlayrelay.EnabledSubscriptions) echo.HandlerFunc {
+	return connectHandler(svc.Logger(), relay, registry, enabled, time.Now)
 }
 
 // connectRelay is the part of overlayrelay.Service the connect handler uses.
 type connectRelay interface {
 	AuthenticateDevice(token string) (*overlayrelay.Device, error)
 	EventsAfter(userID int, since int64, limit int) ([]overlayrelay.Event, error)
+	BroadcasterTwitchID(userID int) (string, error)
 	goalStateSource
 }
 
@@ -60,7 +68,7 @@ type goalStateSource interface {
 
 // connectHandler is NewConnectEndpoint with its dependencies injected, so
 // tests can drive it without a database.
-func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *overlayrelay.Registry, now func() time.Time) echo.HandlerFunc {
+func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *overlayrelay.Registry, enabled *overlayrelay.EnabledSubscriptions, now func() time.Time) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		// core-api sets ReadTimeout/WriteTimeout on its http.Server for the
 		// REST surface. Those deadlines are already on the underlying
@@ -100,7 +108,14 @@ func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *ove
 			return nil
 		}
 
-		registered := registry.Add(device.UserId, device.Id, cancel)
+		// Resolve the broadcaster's Twitch id before registering, so the
+		// connection is addressable by Registry.PushSubscriptions from the
+		// moment it is attached: a change to the enabled set after this point
+		// is queued on the outbox (and flushed after ready), and the ready
+		// frame itself is read after registering, so no change can slip
+		// between the two.
+		twitchID := broadcasterTwitchID(logger, relay, enabled, device.UserId)
+		registered := registry.AddBroadcaster(device.UserId, device.Id, twitchID, cancel)
 		defer registry.Remove(registered)
 
 		logger.Infof("overlay connected: user=%d device=%d since=%d (%d attached)",
@@ -205,7 +220,7 @@ func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *ove
 				return nil
 			}
 		}
-		if err := writeFrame(ctx, conn, overlayrelay.ServerFrame{Type: overlayrelay.MsgReady}); err != nil {
+		if err := writeFrame(ctx, conn, readyFrame(enabled, twitchID)); err != nil {
 			return nil
 		}
 
@@ -249,7 +264,8 @@ func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *ove
 				// so an event committed in that window is in both streams. Seq is
 				// monotonic per user, so drop any live event at or below the last
 				// one we replayed; without this it would be delivered twice and
-				// out of order. Non-event frames carry no seq and always pass.
+				// out of order. Non-event frames (subscriptions) carry no seq
+				// and always pass.
 				if frame.Type == overlayrelay.MsgEvent && frame.Event != nil && frame.Event.Seq <= lastReplayedSeq {
 					continue
 				}
@@ -267,6 +283,34 @@ func connectHandler(logger logrus.FieldLogger, relay connectRelay, registry *ove
 			}
 		}
 	}
+}
+
+// broadcasterTwitchID returns the Twitch id of a user's broadcaster, for the
+// ready frame and subscriptions updates. It is "" when tracking is not wired
+// (enabled nil), the user has no Twitch id, or the lookup fails (logged); the
+// overlay is then told nothing about enabled types, as before they existed.
+func broadcasterTwitchID(logger logrus.FieldLogger, relay connectRelay, enabled *overlayrelay.EnabledSubscriptions, userID int) string {
+	if enabled == nil {
+		return ""
+	}
+	twitchID, err := relay.BroadcasterTwitchID(userID)
+	if err != nil {
+		logger.Warnf("overlay connect: twitch id for user %d, overlay gets no enabled_subscription_types: %v", userID, err)
+		return ""
+	}
+	return twitchID
+}
+
+// readyFrame builds the "ready" frame, with the overlay EventSub types Twitch
+// confirmed for twitchID in enabled_subscription_types. It is read when ready is
+// sent, after replay, so it is as fresh as possible. While nothing is known
+// for the broadcaster (no reconcile yet, a failed Twitch list, no Twitch id,
+// a failed lookup) the field is left out: the overlay must then not count on
+// any EventSub kind from nivek until a "subscriptions" frame says otherwise.
+// Once known it is always present, [] when nivek confirms none.
+func readyFrame(enabled *overlayrelay.EnabledSubscriptions, twitchID string) overlayrelay.ServerFrame {
+	types, known := enabled.Known(twitchID)
+	return overlayrelay.ReadyFrame(types, known)
 }
 
 // goalStateFrame builds the after-ready goal state frame for a user: the

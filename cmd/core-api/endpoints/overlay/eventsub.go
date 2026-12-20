@@ -44,12 +44,19 @@ const maxWebhookBody = 256 << 10
 // overlay device still gets redemptions here (their redemption subscription
 // is kept for channel points alone); those skip the overlay log and are only
 // credited.
-func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex) echo.HandlerFunc {
+//
+// enabled is the shared tracker the connect endpoint reports. A
+// webhook_callback_verification nivek answers, and any notification, mark the
+// subscription's type enabled for its broadcaster (a create Twitch accepted is
+// only verification-pending until then); a revocation clears it. Each change
+// reaches the broadcaster's connected overlay as a "subscriptions" frame
+// through the tracker's OnChange hook.
+func NewEventSubEndpoint(svc nivek.NivekService, relay overlayrelay.Service, registry *overlayrelay.Registry, ingestLocks *overlayrelay.KeyedMutex, enabled *overlayrelay.EnabledSubscriptions) echo.HandlerFunc {
 	secret := func() (string, bool) {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
 		return cfg.OverlayEventSubSecret, ok
 	}
-	return eventSubHandler(secret, svc.Logger(), relay, registry, ingestLocks, slots.NewChannelPointsService(svc))
+	return eventSubHandler(secret, svc.Logger(), relay, registry, ingestLocks, slots.NewChannelPointsService(svc), enabled)
 }
 
 // eventSubIngester is the part of overlayrelay.Service the webhook and the
@@ -68,7 +75,7 @@ type eventSubPusher interface {
 // eventSubHandler is NewEventSubEndpoint with its dependencies injected, so
 // tests can drive it without a database. secret returns the configured
 // OVERLAY_EVENTSUB_SECRET; ok is false when the config is not core-api's.
-func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, relay eventSubIngester, registry eventSubPusher, ingestLocks *overlayrelay.KeyedMutex, credits redemptionCreditor) echo.HandlerFunc {
+func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, relay eventSubIngester, registry eventSubPusher, ingestLocks *overlayrelay.KeyedMutex, credits redemptionCreditor, enabled *overlayrelay.EnabledSubscriptions) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		eventSubSecret, ok := secret()
 		if !ok {
@@ -105,10 +112,24 @@ func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, re
 				return c.NoContent(http.StatusBadRequest)
 			}
 			// Twitch wants the challenge echoed as raw text, byte for byte.
-			return c.String(http.StatusOK, challenge)
+			if err := c.String(http.StatusOK, challenge); err != nil {
+				return err
+			}
+			// Answering the challenge is what makes Twitch move the
+			// subscription from webhook_callback_verification_pending to
+			// enabled, so record it now.
+			markOverlaySubEnabled(logger, enabled, raw)
+			return nil
 
 		case overlayrelay.MessageTypeRevocation:
 			logger.Warnf("overlay eventsub subscription revoked: type=%s", header.Get(overlayrelay.HeaderSubscriptionType))
+			// Twitch no longer delivers this type for the broadcaster, so stop
+			// reporting it to their overlay.
+			if subType, broadcasterID, err := overlayrelay.SubscriptionOwner(raw); err != nil {
+				logger.Warnf("overlay eventsub revocation: %v", err)
+			} else {
+				enabled.Set(broadcasterID, subType, false)
+			}
 			return c.NoContent(http.StatusNoContent)
 		}
 
@@ -131,6 +152,12 @@ func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, re
 			logger.Errorf("overlay eventsub parse: %s", err.Error())
 			return c.NoContent(http.StatusBadRequest)
 		}
+
+		// A delivery proves the subscription is enabled. Usually already
+		// recorded, in which case this changes nothing and pushes nothing; it
+		// heals a set that missed the verification (for example a list that
+		// failed at boot).
+		markOverlaySubEnabled(logger, enabled, raw)
 
 		// A redemption for a broadcaster without an overlay device arrives only
 		// because they buy coins with channel points (the subscription is kept
@@ -155,6 +182,24 @@ func eventSubHandler(secret func() (string, bool), logger logrus.FieldLogger, re
 
 		return c.NoContent(http.StatusNoContent)
 	}
+}
+
+// markOverlaySubEnabled records the overlay subscription a verified message
+// names as enabled for its broadcaster. Types that are not overlay types, and
+// messages that name no broadcaster (an outgoing raid), record nothing.
+func markOverlaySubEnabled(logger logrus.FieldLogger, enabled *overlayrelay.EnabledSubscriptions, raw []byte) {
+	if enabled == nil {
+		return
+	}
+	subType, broadcasterID, err := overlayrelay.SubscriptionOwner(raw)
+	if err != nil {
+		logger.Warnf("overlay eventsub: read subscription to mark enabled: %v", err)
+		return
+	}
+	if !isOverlayType(subType) {
+		return
+	}
+	enabled.Set(broadcasterID, subType, true)
 }
 
 // redemptionFeedsOverlay reports whether a redemption should be ingested into
