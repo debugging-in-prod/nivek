@@ -53,12 +53,20 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	// broadcaster, and the overlay's cursor would then skip seq N.
 	overlayIngestLocks := overlayrelay.NewKeyedMutex()
 
+	// Keeps a channel's redemption EventSub subscription in line with its
+	// currency settings (channel points buy coins without an overlay device),
+	// in the background. It runs after every currency settings save and every
+	// sign-in, so a broadcaster who signs in again to grant
+	// channel:read:redemptions is subscribed without waiting for a save or a
+	// restart.
+	channelPointsSync := overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay, overlaySubLocks, overlayEnabledSubs)
+
 	e.GET(apilib.HelloWorld, endpoints.NewIndexEndpoint(svc))
 
 	// OAuth endpoints are public. They create the local HttpOnly session cookie
 	// only after state validation and a successful Twitch identity lookup.
 	e.GET(apilib.GetTwitchStart, auth.NewTwitchStartEndpoint(svc))
-	e.GET(apilib.GetTwitchCallback, auth.NewTwitchCallbackEndpoint(svc))
+	e.GET(apilib.GetTwitchCallback, auth.NewTwitchCallbackEndpoint(svc, channelPointsSync))
 
 	// Logout must remain callable with an expired or corrupt JWT so the browser
 	// can always clear stale cookies.
@@ -125,8 +133,8 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	// channel_currency_settings row only. Never posts to chat.
 	e.GET(apilib.GetCurrencySettings, currencyEp.NewGetSettingsEndpoint(svc), authenticated)
 	// A save also syncs the channel's redemption EventSub subscription
-	// (channel points buy coins without an overlay device), in the background.
-	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc, overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay, overlaySubLocks, overlayEnabledSubs)), authenticated)
+	// (channelPointsSync above).
+	e.PUT(apilib.PutCurrencySettings, currencyEp.NewPutSettingsEndpoint(svc, channelPointsSync), authenticated)
 
 	// Public DF dashboard and HMAC-authenticated ingest.
 	e.GET(apilib.GetDFSnapshot, df.NewGetSnapshotEndpoint(svc))

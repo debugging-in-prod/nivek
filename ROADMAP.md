@@ -3,13 +3,6 @@
 Open and parked work only. Refactors are tracked separately in
 [docs/standards/refactor-plan.md](docs/standards/refactor-plan.md).
 
-## Bonus currency and slots
-
-- Re-subscribe on sign-in: a broadcaster who re-authorizes to grant
-  `channel:read:redemptions` only gets the channel points redemption
-  subscription on their next currency settings save or core-api restart (the
-  OAuth callback does not trigger it).
-
 ## Parked ideas
 
 Future ideas, written down so they aren't lost. Nothing here is being built.
