@@ -65,7 +65,7 @@ func main() {
 	fixCallback := flag.Bool("fix-callback", false, "also recreate subscriptions whose callback URL differs from the expected one")
 	force := flag.Bool("force", false, "recreate ALL subscriptions even if they look healthy — use after rotating TWITCH_EVENTSUB_SECRET, since a stale-secret sub still reports enabled")
 	listOnly := flag.Bool("list", false, "print every opted-in user's subscriptions (type/status/callback) and exit; diagnostic only, changes nothing")
-	pruneOrphans := flag.Bool("prune-orphans", false, "delete subscriptions whose broadcaster is NOT in the opted-in set (banished/opted-out leftovers) and exit; honors -dry-run")
+	pruneOrphans := flag.Bool("prune-orphans", false, "delete subscriptions on the bot callback whose broadcaster is NOT in the opted-in set (banished/opted-out leftovers) and exit; other callbacks (overlay relay) are never touched; honors -dry-run")
 	delay := flag.Duration("delay", 200*time.Millisecond, "pause between users to stay under Helix rate limits")
 	flag.Parse()
 
@@ -112,7 +112,7 @@ func main() {
 	}
 
 	if *pruneOrphans {
-		pruneOrphanSubscriptions(ctx, client, users, allSubs, *dryRun, *delay)
+		pruneOrphanSubscriptions(ctx, client, users, allSubs, callback, *dryRun, *delay)
 		return
 	}
 
@@ -229,27 +229,46 @@ func listSubscriptions(users []user.User, byBroadcaster map[string][]twitchevent
 	}
 }
 
-// pruneOrphanSubscriptions deletes every subscription whose broadcaster is not
-// in the opted-in set — leftovers from channels that opted out via !banish (we
-// don't unsubscribe on banish, so their subs linger). Honors dryRun.
+// findOrphans returns the subscriptions on the bot callback whose broadcaster
+// is not in the opted-in set. Subscriptions on any other callback (the overlay
+// relay's, which serves overlay-only broadcasters who never opted in to the
+// bot) belong to someone else and are never orphans here; skipped counts them.
+func findOrphans(users []user.User, all []twitcheventsub.EventSubSubscription, callback string) (orphans []twitcheventsub.EventSubSubscription, skipped int) {
+	optedIn := make(map[string]struct{}, len(users))
+	for _, u := range users {
+		if u.TwitchID != nil {
+			optedIn[*u.TwitchID] = struct{}{}
+		}
+	}
+	for _, s := range all {
+		if s.Transport.Callback != callback {
+			skipped++
+			continue
+		}
+		if _, ok := optedIn[s.OwnerUserID()]; !ok {
+			orphans = append(orphans, s)
+		}
+	}
+	return orphans, skipped
+}
+
+// pruneOrphanSubscriptions deletes every subscription on the bot callback whose
+// broadcaster is not in the opted-in set — leftovers from channels that opted
+// out via !banish (we don't unsubscribe on banish, so their subs linger).
+// Subscriptions on other callbacks are left alone (see findOrphans). Honors
+// dryRun.
 func pruneOrphanSubscriptions(
 	ctx context.Context,
 	client twitcheventsub.TwitchEventSubClient,
 	users []user.User,
 	all []twitcheventsub.EventSubSubscription,
+	callback string,
 	dryRun bool,
 	delay time.Duration,
 ) {
-	optedIn := make(map[string]struct{}, len(users))
-	for _, u := range users {
-		optedIn[*u.TwitchID] = struct{}{}
-	}
-
-	var orphans []twitcheventsub.EventSubSubscription
-	for _, s := range all {
-		if _, ok := optedIn[s.OwnerUserID()]; !ok {
-			orphans = append(orphans, s)
-		}
+	orphans, skipped := findOrphans(users, all, callback)
+	if skipped > 0 {
+		log.Printf("skipped %d subscription(s) on another callback (e.g. the overlay relay's); not ours to prune", skipped)
 	}
 	if len(orphans) == 0 {
 		log.Printf("no orphan subscriptions to prune")

@@ -120,7 +120,9 @@ func (c *listHookClient) ListEventSubSubscriptions(ctx context.Context) ([]twitc
 }
 
 // A write recorded after the reconcile read its versions (here a revocation
-// clearing raid) wins over the reconcile's stale list.
+// clearing raid) wins over the reconcile's stale list, and the other types
+// that list showed enabled are still recorded rather than left unlisted until
+// a later notification, restart or mint.
 func TestReconcileStaleListDoesNotOverwrite(t *testing.T) {
 	t.Parallel()
 	enabled := overlayrelay.NewEnabledSubscriptions()
@@ -136,6 +138,15 @@ func TestReconcileStaleListDoesNotOverwrite(t *testing.T) {
 		if typ == overlayrelay.SubTypeRaid {
 			t.Fatalf("stale list re-claimed raid: %v", enabled.Enabled("111"))
 		}
+	}
+	var want []string
+	for _, typ := range overlaySubTypes {
+		if typ != overlayrelay.SubTypeRaid {
+			want = append(want, typ)
+		}
+	}
+	if got := enabled.Enabled("111"); !reflect.DeepEqual(got, sortedTypes(want...)) {
+		t.Fatalf("enabled = %v, want every listed type but raid %v", got, sortedTypes(want...))
 	}
 }
 

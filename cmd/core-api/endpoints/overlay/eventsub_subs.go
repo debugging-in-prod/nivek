@@ -401,8 +401,9 @@ func listRewardChannels(ctx context.Context, rewards rewardChannels, logger logr
 // creates and prunes run under their subscription lock (subLocks; nil = no
 // locking, for tests), so they never interleave with a device mint, revoke or
 // settings save for the same broadcaster. The list is read once, before any
-// lock, so the seed is applied only if nothing was recorded for that
-// broadcaster since (EnabledSubscriptions.SeedIfUnchanged).
+// lock, so the seed replaces the set only if nothing was recorded for that
+// broadcaster since; otherwise only the listed types not written since are
+// merged in (EnabledSubscriptions.SeedIfUnchanged).
 func reconcileSubscriptions(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback string, activeIDs, rewardIDs []string, logger logrus.FieldLogger, subLocks *overlayrelay.KeyedMutex, tracked *overlayrelay.EnabledSubscriptions) {
 	lock := func(id string) func() {
 		if subLocks == nil {

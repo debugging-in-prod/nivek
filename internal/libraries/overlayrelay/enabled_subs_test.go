@@ -84,14 +84,56 @@ func TestEnabledSubscriptionsSeedIfUnchanged(t *testing.T) {
 		t.Fatalf("seed did not replace: %v", got)
 	}
 
-	// A write after the version was read wins over a stale list.
+	// A write after the version was read wins over a stale list: the stale
+	// list neither re-adds a type cleared since nor removes one added since.
 	stale := e.Version("111")
 	e.Set("111", SubTypeSubscribe, true)
-	if e.SeedIfUnchanged("111", stale, []string{SubTypeCheer}) {
+	e.Set("111", SubTypeFollow, false)
+	if e.SeedIfUnchanged("111", stale, []string{SubTypeFollow}) {
 		t.Fatal("stale seed was applied")
 	}
-	if got := e.Enabled("111"); !reflect.DeepEqual(got, []string{SubTypeFollow, SubTypeSubscribe}) {
+	if got := e.Enabled("111"); !reflect.DeepEqual(got, []string{SubTypeSubscribe}) {
 		t.Fatalf("stale seed changed the set: %v", got)
+	}
+}
+
+// The boot reconcile reads the version, lists Twitch, then seeds. A write for
+// one type while the list is in flight must not drop the other enabled types
+// the list showed, and must not let the list undo that write.
+func TestEnabledSubscriptionsStaleSeedMergesUnchangedTypes(t *testing.T) {
+	t.Parallel()
+	e := NewEnabledSubscriptions()
+	var pushed []string
+	e.OnChange(func(_ string, types []string) { pushed = append(pushed, fmt.Sprint(types)) })
+
+	// Boot: version read before the list.
+	v := e.Version("111")
+	// While the list is in flight: follow verified, raid revoked.
+	e.Set("111", SubTypeFollow, true)
+	e.Set("111", SubTypeRaid, false)
+	// The list (taken before those writes) shows cheer, raid and subscribe
+	// enabled, and not follow.
+	if e.SeedIfUnchanged("111", v, []string{SubTypeCheer, SubTypeRaid, SubTypeSubscribe}) {
+		t.Fatal("stale seed reported as applied")
+	}
+	want := []string{SubTypeCheer, SubTypeFollow, SubTypeSubscribe}
+	if got := e.Enabled("111"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after stale seed = %v, want %v (raid revoked after the list must stay off)", got, want)
+	}
+	if last := pushed[len(pushed)-1]; last != fmt.Sprint(want) {
+		t.Fatalf("last push %s, want %v", last, want)
+	}
+
+	// A newer full seed after the version was read wins for every type.
+	v = e.Version("111")
+	e.SeedIfUnchanged("111", e.Version("111"), []string{SubTypeFollow})
+	n := len(pushed)
+	e.SeedIfUnchanged("111", v, []string{SubTypeCheer, SubTypeSubscribe})
+	if got := e.Enabled("111"); !reflect.DeepEqual(got, []string{SubTypeFollow}) {
+		t.Fatalf("stale list overrode a newer seed: %v", got)
+	}
+	if len(pushed) != n {
+		t.Fatalf("merge with nothing to add pushed %v", pushed[n:])
 	}
 }
 

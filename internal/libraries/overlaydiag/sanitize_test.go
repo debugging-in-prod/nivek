@@ -54,6 +54,18 @@ func TestSanitize(t *testing.T) {
 		{"unterminated quote with escaped quote", `password="a \"b c`, `password="[REDACTED]`},
 		{"unterminated quote trailing backslash", `password="a b\`, `password="[REDACTED]`},
 		{"closed then unterminated", `password="a b" token="c d`, `password="[REDACTED]" token="[REDACTED]`},
+		{"unterminated then later secret", `password="hunter 2 token="abc123"`, `password="[REDACTED]`},
+		{"unterminated then later secret keeps next line", "password=\"hunter 2 token=\"abc123\" x\nnext ok", "password=\"[REDACTED]\nnext ok"},
+		{"unterminated single then later secret", "secret='a b pwd='c d' e", "secret='[REDACTED]"},
+		{"closed value with secret word inside", `password="a token=b" host=x`, `password="[REDACTED]" host=x`},
+		{"closed json values unchanged", `{"password": "a", "token": "b", "n": 1}`, `{"password": "[REDACTED]", "token": "[REDACTED]", "n": 1}`},
+		{"unterminated quote ends at lone cr", "password=\"a b\rnext", "password=\"[REDACTED]\rnext"},
+		{"unterminated single quote ends at lone cr", "pwd='a b\rnext ok", "pwd='[REDACTED]\rnext ok"},
+		{"multiline private key", "private_key=\"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\nkqhkiG9w0BAQEF\n-----END PRIVATE KEY-----\"\nnext ok", "private_key=\"[REDACTED]\"\nnext ok"},
+		{"multiline rsa private key crlf", "key:\r\n-----BEGIN RSA PRIVATE KEY-----\r\nMIIEbody1\r\nbody2\r\n-----END RSA PRIVATE KEY-----\r\nok", "key:\r\n[REDACTED]\r\nok"},
+		{"private key escaped newlines", `{"private_key": "-----BEGIN PRIVATE KEY-----\nMIIEbody\n-----END PRIVATE KEY-----\n", "n": 1}`, `{"private_key": "[REDACTED]", "n": 1}`},
+		{"unterminated private key", "cfg private_key=\"-----BEGIN PRIVATE KEY-----\nMIIEbody1\nbody2", "cfg private_key=\"[REDACTED]"},
+		{"public key untouched", "-----BEGIN PUBLIC KEY-----\nMFkwEw\n-----END PUBLIC KEY-----", "-----BEGIN PUBLIC KEY-----\nMFkwEw\n-----END PUBLIC KEY-----"},
 		{"lone opening quote untouched", `password="`, `password="`},
 		{"unterminated quote non-secret key", `note="hello world`, `note="hello world`},
 		{"nul removed", "a\x00b", "ab"},
@@ -73,7 +85,7 @@ func TestSanitize(t *testing.T) {
 }
 
 func TestSanitizeLeavesNoSecrets(t *testing.T) {
-	secrets := []string{"rsov_SECRETdevice", "oauth:SECRETirc", "SECRETbearer", "SECRETpw", "SECRETcs", "SECRETsession", "SECRETsk", "SECRET words", "SECRET tail", "SECRET single"}
+	secrets := []string{"rsov_SECRETdevice", "oauth:SECRETirc", "SECRETbearer", "SECRETpw", "SECRETcs", "SECRETsession", "SECRETsk", "SECRET words", "SECRET tail", "SECRET single", "SECRETlater", "SECRETcr"}
 	in := strings.Join([]string{
 		"[relay] hello rsov_SECRETdevice",
 		"[irc] PASS oauth:SECRETirc",
@@ -85,6 +97,8 @@ func TestSanitizeLeavesNoSecrets(t *testing.T) {
 		`[obs] password="SECRET words"`,
 		`[obs] password="unterminated SECRET tail`,
 		"[obs] secret='unterminated SECRET single",
+		`[obs] password="unterminated token="SECRETlater"`,
+		"[obs] password=\"a SECRETcr\rnext",
 	}, "\n")
 	out := Sanitize(in)
 	for _, s := range secrets {
@@ -92,7 +106,21 @@ func TestSanitizeLeavesNoSecrets(t *testing.T) {
 			t.Errorf("sanitized output still contains %q:\n%s", s, out)
 		}
 	}
-	if got := strings.Count(out, "\n"); got != 9 {
-		t.Errorf("line structure changed: %d newlines, want 9", got)
+	if got := strings.Count(out, "\n"); got != 11 {
+		t.Errorf("line structure changed: %d newlines, want 11", got)
+	}
+}
+
+func TestSanitizeRedactsPrivateKeyBody(t *testing.T) {
+	body := []string{"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj", "MzEfYyjiWA4R4/M2bS1GB4t7NXp98C3S"}
+	terminated := "private_key=\"-----BEGIN PRIVATE KEY-----\n" + strings.Join(body, "\n") + "\n-----END PRIVATE KEY-----\"\nafter"
+	unterminated := "private_key=\"-----BEGIN ENCRYPTED PRIVATE KEY-----\n" + strings.Join(body, "\n")
+	for name, in := range map[string]string{"terminated": terminated, "unterminated": unterminated} {
+		out := Sanitize(in)
+		for _, line := range body {
+			if strings.Contains(out, line) {
+				t.Errorf("%s: sanitized output still contains key body %q:\n%s", name, line, out)
+			}
+		}
 	}
 }
