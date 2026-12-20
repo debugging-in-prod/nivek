@@ -26,6 +26,11 @@ var redactions = []struct {
 	re   *regexp.Regexp
 	repl string
 }{
+	// PEM private key blocks, which span several lines: redact from BEGIN
+	// through END so no body line stays visible. A BEGIN with no END
+	// (truncated text) is redacted to the end of the text.
+	{regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`), Redacted},
+	{regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*`), Redacted},
 	// Overlay device tokens (overlayrelay.TokenPrefix + base64url).
 	{regexp.MustCompile(`rsov_[A-Za-z0-9_\-]+`), "rsov_" + Redacted},
 	// Bare Twitch stream keys.
@@ -38,6 +43,14 @@ var redactions = []struct {
 	{regexp.MustCompile(`(?i)(\bauthorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token|oauth)\s+)?[^\s"',;&]+`), "${1}" + Redacted},
 	// Bare bearer credentials.
 	{regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9\-._~+/]+=*`), "${1} " + Redacted},
+	// Secret key with an opening quote whose value runs into another secret
+	// key that opens the same quote before any closing quote on the line
+	// (password="a b token="c"): the first value is unterminated, so the
+	// closed-quote rules below would take the later key's opening quote as
+	// its closing one and leave the later value visible. Redact to the end of
+	// the line instead (a lone \r ends the line too).
+	{regexp.MustCompile(secretKey + `(["']?\s*[:=]\s*")(?:[^"\\\r\n]|\\[^\r\n])*?` + secretKey + `["']?\s*[:=]\s*"[^\r\n]*`), "${1}${2}" + Redacted},
+	{regexp.MustCompile(secretKey + `(["']?\s*[:=]\s*')(?:[^'\\\r\n]|\\[^\r\n])*?` + secretKey + `["']?\s*[:=]\s*'[^\r\n]*`), "${1}${2}" + Redacted},
 	// Secret key with a double- or single-quoted value: redact everything up
 	// to the closing quote, spaces and escaped quotes included.
 	{regexp.MustCompile(secretKey + `(["']?\s*[:=]\s*")(?:[^"\\\r\n]|\\.)+"`), "${1}${2}" + Redacted + `"`},
@@ -46,8 +59,10 @@ var redactions = []struct {
 	// the line (truncated or malformed): redact from the quote to the end of
 	// the line, so a value with spaces isn't left partly visible. Runs after
 	// the closed-quote rules, which already consumed every terminated value.
-	{regexp.MustCompile(`(?m)` + secretKey + `(["']?\s*[:=]\s*")(?:[^"\\\r\n]|\\[^\r\n])+\\?(\r?)$`), "${1}${2}" + Redacted + "${3}"},
-	{regexp.MustCompile(`(?m)` + secretKey + `(["']?\s*[:=]\s*')(?:[^'\\\r\n]|\\[^\r\n])+\\?(\r?)$`), "${1}${2}" + Redacted + "${3}"},
+	// The line ends at \n, \r\n, a lone \r, or the end of the text; a \r is
+	// kept.
+	{regexp.MustCompile(`(?m)` + secretKey + `(["']?\s*[:=]\s*")(?:[^"\\\r\n]|\\[^\r\n])+\\?(\r|$)`), "${1}${2}" + Redacted + "${3}"},
+	{regexp.MustCompile(`(?m)` + secretKey + `(["']?\s*[:=]\s*')(?:[^'\\\r\n]|\\[^\r\n])+\\?(\r|$)`), "${1}${2}" + Redacted + "${3}"},
 	// Cookie / Set-Cookie with an unquoted value: the value holds several
 	// ";"-separated pairs and attributes, so redact to the end of the line.
 	{regexp.MustCompile(cookieKey + `(["']?\s*[:=]\s*)[^\s"'][^\r\n]*`), "${1}${2}" + Redacted},

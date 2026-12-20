@@ -39,6 +39,17 @@ type EnabledSubscriptions struct {
 type enabledEntry struct {
 	version uint64
 	types   map[string]bool
+	// written holds, per type, the version of the last Set for it, and
+	// seededAt the version of the last applied seed (which writes every
+	// type). SeedIfUnchanged uses them to tell which types changed after a
+	// stale list's version was read.
+	written  map[string]uint64
+	seededAt uint64
+}
+
+// changedSince reports whether subType was written after version.
+func (ent *enabledEntry) changedSince(subType string, version uint64) bool {
+	return ent.seededAt > version || ent.written[subType] > version
 }
 
 // NewEnabledSubscriptions returns an empty tracker.
@@ -88,7 +99,7 @@ func sortedTypes(types map[string]bool) []string {
 func (e *EnabledSubscriptions) entry(twitchID string) *enabledEntry {
 	ent, ok := e.m[twitchID]
 	if !ok {
-		ent = &enabledEntry{types: make(map[string]bool)}
+		ent = &enabledEntry{types: make(map[string]bool), written: make(map[string]uint64)}
 		e.m[twitchID] = ent
 	}
 	return ent
@@ -105,6 +116,7 @@ func (e *EnabledSubscriptions) Set(twitchID, subType string, enabled bool) {
 	_, known := e.m[twitchID]
 	ent := e.entry(twitchID)
 	ent.version++
+	ent.written[subType] = ent.version
 	if ent.types[subType] == enabled && known {
 		return
 	}
@@ -132,9 +144,14 @@ func (e *EnabledSubscriptions) Version(twitchID string) uint64 {
 
 // SeedIfUnchanged replaces twitchID's whole set with types (the enabled types
 // a Twitch list showed for it), but only if nothing was written for twitchID
-// since version was read. It reports whether the seed was applied. When it was
-// not, a newer result is already recorded and the caller's list is stale for
-// this broadcaster.
+// since version was read. It reports whether the seed was applied.
+//
+// When it was not, a newer result is already recorded and the caller's list is
+// stale for this broadcaster, but only for the types written since: each
+// listed type that was not written after version was read is still merged in
+// as enabled, so a write for one type in flight doesn't leave the broadcaster's
+// other enabled types unlisted. A type written since (a revocation, a failed
+// create, a newer seed) keeps its newer value, and nothing is removed.
 func (e *EnabledSubscriptions) SeedIfUnchanged(twitchID string, version uint64, types []string) bool {
 	if e == nil || twitchID == "" {
 		return false
@@ -144,9 +161,11 @@ func (e *EnabledSubscriptions) SeedIfUnchanged(twitchID string, version uint64, 
 	_, known := e.m[twitchID]
 	ent := e.entry(twitchID)
 	if ent.version != version {
+		e.mergeUnchanged(twitchID, ent, version, types)
 		return false
 	}
 	ent.version++
+	ent.seededAt = ent.version
 	seeded := make(map[string]bool, len(types))
 	for _, t := range types {
 		if t != "" {
@@ -159,6 +178,26 @@ func (e *EnabledSubscriptions) SeedIfUnchanged(twitchID string, version uint64, 
 		e.notify(twitchID, ent)
 	}
 	return true
+}
+
+// mergeUnchanged adds to ent each of types not already enabled and not written
+// after version (see SeedIfUnchanged). Callers hold e.mu.
+func (e *EnabledSubscriptions) mergeUnchanged(twitchID string, ent *enabledEntry, version uint64, types []string) {
+	var added []string
+	for _, t := range types {
+		if t != "" && !ent.types[t] && !ent.changedSince(t, version) {
+			added = append(added, t)
+		}
+	}
+	if len(added) == 0 {
+		return
+	}
+	ent.version++
+	for _, t := range added {
+		ent.types[t] = true
+		ent.written[t] = ent.version
+	}
+	e.notify(twitchID, ent)
 }
 
 // sameTypes reports whether a and b hold the same types.
