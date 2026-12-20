@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +27,10 @@ type fakeConnectRelay struct {
 	// twitchID and twitchErr answer BroadcasterTwitchID.
 	twitchID  string
 	twitchErr error
+	// onReplay, when set, runs once inside the first EventsAfter call, so a
+	// test can push to the outbox while replay is in progress.
+	onReplay     func()
+	onReplayOnce sync.Once
 }
 
 func (f *fakeConnectRelay) BroadcasterTwitchID(int) (string, error) {
@@ -40,6 +45,9 @@ func (f *fakeConnectRelay) AuthenticateDevice(token string) (*overlayrelay.Devic
 }
 
 func (f *fakeConnectRelay) EventsAfter(_ int, since int64, _ int) ([]overlayrelay.Event, error) {
+	if f.onReplay != nil {
+		f.onReplayOnce.Do(f.onReplay)
+	}
 	var out []overlayrelay.Event
 	for _, e := range f.backlog {
 		if e.Seq > since {
@@ -99,8 +107,15 @@ func dialConnect(t *testing.T, relay *fakeConnectRelay, since int64) (*websocket
 // dialConnectEnabled is dialConnect with a subscription tracker.
 func dialConnectEnabled(t *testing.T, relay *fakeConnectRelay, enabled *overlayrelay.EnabledSubscriptions, since int64) (*websocket.Conn, context.Context) {
 	t.Helper()
+	return dialConnectWith(t, relay, overlayrelay.NewRegistry(), enabled, since)
+}
+
+// dialConnectWith is dialConnectEnabled over a given registry, so a test can
+// push to the connection (and wire enabled.OnChange to it).
+func dialConnectWith(t *testing.T, relay *fakeConnectRelay, registry *overlayrelay.Registry, enabled *overlayrelay.EnabledSubscriptions, since int64) (*websocket.Conn, context.Context) {
+	t.Helper()
 	e := echo.New()
-	e.GET("/connect", connectHandler(quietLogger(), relay, overlayrelay.NewRegistry(), enabled, func() time.Time { return connectTestNow }))
+	e.GET("/connect", connectHandler(quietLogger(), relay, registry, enabled, func() time.Time { return connectTestNow }))
 	srv := httptest.NewServer(e)
 	t.Cleanup(srv.Close)
 
@@ -136,6 +151,18 @@ func readFrames(t *testing.T, ctx context.Context, conn *websocket.Conn, n int, 
 		out = append(out, f)
 	}
 	return out
+}
+
+// readRaw reads one frame and returns its JSON exactly as sent.
+func readRaw(t *testing.T, ctx context.Context, conn *websocket.Conn) string {
+	t.Helper()
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, raw, err := conn.Read(rctx)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	return string(raw)
 }
 
 func frameSummary(frames []overlayrelay.ServerFrame) string {

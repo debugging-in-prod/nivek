@@ -137,7 +137,12 @@ func runSubscriptionJob(logger logrus.FieldLogger, name string, locks *overlayre
 // subscription already exists. Nothing here is fatal, and one type failing
 // never stops the caller creating the others.
 //
-// enabled gains the type only on a 2xx (Twitch accepted the create). A 403,
+// A 2xx (202 Accepted) leaves enabled as it was: the new subscription is
+// webhook_callback_verification_pending, and the type is recorded only once
+// verification succeeds (the eventsub handler marks it when it answers
+// Twitch's challenge), a later list shows it "enabled", or a notification
+// arrives for it. It must not clear the type either: the verification request
+// can reach the eventsub handler before this create's response is read. A 403,
 // a transport error or any other failure clears it. A 409 leaves it as it was:
 // it says a subscription exists but not whether it is enabled, so the caller's
 // list (seeded before creating) is what decides.
@@ -177,8 +182,7 @@ func createOverlaySub(ctx context.Context, client twitcheventsub.TwitchEventSubC
 	case res.AlreadyExists():
 		logger.Infof("overlay eventsub %s already-subscribed twitch_id=%s", subType, twitchID)
 	case res.OK():
-		logger.Infof("overlay eventsub subscribed %s twitch_id=%s status=%d", subType, twitchID, res.StatusCode)
-		enabled.Set(twitchID, subType, true)
+		logger.Infof("overlay eventsub subscribed %s twitch_id=%s status=%d, enabled once webhook verification completes", subType, twitchID, res.StatusCode)
 	default:
 		logger.Errorf("overlay eventsub FAIL %s twitch_id=%s status=%d body=%s", subType, twitchID, res.StatusCode, string(res.Body))
 		enabled.Set(twitchID, subType, false)
@@ -204,8 +208,9 @@ func enabledOverlayTypes(subs []twitcheventsub.EventSubSubscription, overlayCall
 //
 // It lists first: the types Twitch already shows enabled seed the tracked set
 // and are not created again; every other type is created. If the list fails,
-// nothing is seeded and every type is created, so only creates Twitch accepts
-// are recorded.
+// nothing is seeded and every type is created. A create Twitch accepts is
+// recorded only once its webhook verification completes (see
+// createOverlaySub); a failed one is cleared.
 func subscribeOverlayWebhooks(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, logger logrus.FieldLogger, enabled *overlayrelay.EnabledSubscriptions) {
 	already := make(map[string]bool)
 	version := enabled.Version(twitchID)
@@ -283,8 +288,13 @@ func isOverlaySub(sub twitcheventsub.EventSubSubscription, overlayCallback strin
 	if sub.Transport.Method != "webhook" || sub.Transport.Callback != overlayCallback {
 		return false
 	}
+	return isOverlayType(sub.Type)
+}
+
+// isOverlayType reports whether subType is one of overlaySubTypes.
+func isOverlayType(subType string) bool {
 	for _, t := range overlaySubTypes {
-		if sub.Type == t {
+		if subType == t {
 			return true
 		}
 	}
@@ -383,7 +393,10 @@ func listRewardChannels(ctx context.Context, rewards rewardChannels, logger logr
 //
 // It also records the enabled types per broadcaster in tracked (nil = not
 // tracked): the types the list shows enabled seed each wanted broadcaster's
-// set, then each create and prune updates it. Each broadcaster's seed,
+// set, then each failed create and each prune updates it (an accepted create
+// is recorded when its webhook verification completes; see createOverlaySub).
+// The seed is what tells an overlay that connected before the reconcile
+// finished: the tracker's OnChange hook pushes it a "subscriptions" frame. Each broadcaster's seed,
 // creates and prunes run under their subscription lock (subLocks; nil = no
 // locking, for tests), so they never interleave with a device mint, revoke or
 // settings save for the same broadcaster. The list is read once, before any
@@ -532,7 +545,9 @@ func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay
 // reconcile, and an unneeded one only delivers redemptions that credit
 // nothing.
 //
-// The create and each delete are recorded in enabled (nil = not tracked).
+// A failed create and each delete are recorded in enabled (nil = not
+// tracked); an accepted create is recorded once its webhook verification
+// completes (see createOverlaySub).
 func syncRedemptionSubscription(ctx context.Context, client twitcheventsub.TwitchEventSubClient, overlayCallback, twitchID string, rewards rewardChannels, devices deviceChecker, logger logrus.FieldLogger, enabled *overlayrelay.EnabledSubscriptions) {
 	configured, err := rewards.RewardConfigured(ctx, twitchID)
 	if err != nil {

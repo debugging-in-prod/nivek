@@ -11,6 +11,10 @@ const outboxDepth = 64
 type Conn struct {
 	UserID   int
 	DeviceID int
+	// TwitchID is the broadcaster's Twitch id, "" when it is not known. It is
+	// what PushSubscriptions matches on, since EnabledSubscriptions is keyed by
+	// Twitch id rather than local user id. Set once by AddBroadcaster.
+	TwitchID string
 
 	out    chan ServerFrame
 	cancel func()
@@ -53,9 +57,18 @@ func NewRegistry() *Registry {
 // deviceID records which device is attached so the dashboard can report it and
 // a revocation can target the right socket.
 func (r *Registry) Add(userID, deviceID int, cancel func()) *Conn {
+	return r.AddBroadcaster(userID, deviceID, "", cancel)
+}
+
+// AddBroadcaster is Add that also records the broadcaster's Twitch id on the
+// connection, so PushSubscriptions can reach it. The connect endpoint
+// resolves the id before registering, so no subscriptions update can land in
+// a window where the connection is attached but not yet addressable.
+func (r *Registry) AddBroadcaster(userID, deviceID int, twitchID string, cancel func()) *Conn {
 	conn := &Conn{
 		UserID:   userID,
 		DeviceID: deviceID,
+		TwitchID: twitchID,
 		out:      make(chan ServerFrame, outboxDepth),
 		cancel:   cancel,
 	}
@@ -99,14 +112,50 @@ func (r *Registry) Push(userID int, frame ServerFrame) {
 	if conn == nil {
 		return
 	}
+	deliver(conn, frame)
+}
 
+// deliver queues frame on conn without ever blocking.
+func deliver(conn *Conn, frame ServerFrame) {
 	select {
 	case conn.out <- frame:
 	default:
 		// Backed up past outboxDepth. Drop the connection rather than the
-		// event; the client reconnects and replays from its cursor, which is
-		// lossless, whereas skipping a frame here would not be.
+		// frame; the client reconnects and replays from its cursor, which is
+		// lossless, and the new ready frame carries the current
+		// enabled_event_types, whereas skipping a frame here would not be.
 		conn.Close()
+	}
+}
+
+// PushSubscriptions sends a MsgSubscriptions frame with types to every
+// attached overlay whose broadcaster is twitchID. It has the signature
+// EnabledSubscriptions.OnChange expects and is wired to it in
+// routes.RegisterRoutes.
+//
+// Like Push it never blocks (it may run under the tracker's lock and on the
+// EventSub webhook path) and starts no goroutine: a wedged client is
+// disconnected rather than waited on, and on reconnect its ready frame
+// carries the current set. No overlay attached for twitchID, or an empty
+// twitchID, is a no-op.
+func (r *Registry) PushSubscriptions(twitchID string, types []string) {
+	if r == nil || twitchID == "" {
+		return
+	}
+	r.mu.RLock()
+	var targets []*Conn
+	for _, conn := range r.m {
+		if conn.TwitchID == twitchID {
+			targets = append(targets, conn)
+		}
+	}
+	r.mu.RUnlock()
+	if len(targets) == 0 {
+		return
+	}
+	frame := SubscriptionsFrame(types)
+	for _, conn := range targets {
+		deliver(conn, frame)
 	}
 }
 

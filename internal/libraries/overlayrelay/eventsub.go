@@ -121,14 +121,15 @@ func notificationBroadcaster(n notification) (string, error) {
 	}
 }
 
-// RevokedSubscription returns the type and broadcaster of the subscription a
-// verified revocation message names. The broadcaster is broadcaster_user_id,
-// or to_broadcaster_user_id for an incoming channel.raid. Either may be ""
-// when the body does not carry it.
-func RevokedSubscription(rawBody []byte) (subType, broadcasterID string, err error) {
+// SubscriptionOwner returns the type and broadcaster of the subscription a
+// verified message (webhook_callback_verification, revocation or
+// notification) names. The broadcaster is broadcaster_user_id, or
+// to_broadcaster_user_id for an incoming channel.raid. Either may be "" when
+// the body does not carry it (an outgoing raid names neither).
+func SubscriptionOwner(rawBody []byte) (subType, broadcasterID string, err error) {
 	var n notification
 	if err := json.Unmarshal(rawBody, &n); err != nil {
-		return "", "", fmt.Errorf("decode revocation: %w", err)
+		return "", "", fmt.Errorf("decode subscription: %w", err)
 	}
 	cond := n.Subscription.Condition
 	broadcasterID = cond.BroadcasterUserID

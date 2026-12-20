@@ -1,7 +1,9 @@
 package overlayrelay
 
 import (
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestRegistryPushDeliversToAttachedOverlay(t *testing.T) {
@@ -138,4 +140,92 @@ func TestConnCloseIsIdempotent(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("cancel called %d times, want 1", calls)
 	}
+}
+
+func TestRegistryPushSubscriptionsTargetsBroadcaster(t *testing.T) {
+	r := NewRegistry()
+	mine := r.AddBroadcaster(7, 1, "111", func() {})
+	other := r.AddBroadcaster(8, 2, "222", func() {})
+	unknown := r.Add(9, 3, func() {})
+
+	r.PushSubscriptions("111", []string{SubTypeRaid, SubTypeCheer})
+
+	select {
+	case frame := <-mine.Out():
+		if frame.Type != MsgSubscriptions || frame.Event != nil || frame.EnabledEventTypes == nil {
+			t.Fatalf("frame = %+v", frame)
+		}
+		if got := *frame.EnabledEventTypes; len(got) != 2 || got[0] != SubTypeCheer || got[1] != SubTypeRaid {
+			t.Fatalf("enabled_event_types = %v", got)
+		}
+	default:
+		t.Fatal("frame was not queued for the broadcaster")
+	}
+	for name, conn := range map[string]*Conn{"other broadcaster": other, "no twitch id": unknown} {
+		select {
+		case frame := <-conn.Out():
+			t.Fatalf("%s got %+v", name, frame)
+		default:
+		}
+	}
+
+	// No overlay for the broadcaster, an empty id, or a nil registry: no-op.
+	r.PushSubscriptions("999", nil)
+	r.PushSubscriptions("", nil)
+	var nilRegistry *Registry
+	nilRegistry.PushSubscriptions("111", nil)
+	select {
+	case frame := <-unknown.Out():
+		t.Fatalf("empty id reached a connection without a twitch id: %+v", frame)
+	default:
+	}
+}
+
+// A full outbox never blocks PushSubscriptions: the wedged client is dropped
+// (its next ready frame carries the current set), exactly like Push.
+func TestRegistryPushSubscriptionsWedgedClientDoesNotBlock(t *testing.T) {
+	r := NewRegistry()
+	cancelled := make(chan struct{})
+	r.AddBroadcaster(7, 1, "111", func() { close(cancelled) })
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < outboxDepth+5; i++ {
+			r.PushSubscriptions("111", []string{SubTypeRaid})
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("PushSubscriptions blocked on a full outbox")
+	}
+	select {
+	case <-cancelled:
+	default:
+		t.Fatal("wedged connection was not closed")
+	}
+}
+
+// Pushes race with connects and disconnects; run with -race.
+func TestRegistryPushSubscriptionsConcurrent(t *testing.T) {
+	r := NewRegistry()
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func(i int) {
+			defer wg.Done()
+			for n := 0; n < 50; n++ {
+				c := r.AddBroadcaster(i, n, "111", func() {})
+				r.Remove(c)
+			}
+		}(i)
+		go func() {
+			defer wg.Done()
+			for n := 0; n < 50; n++ {
+				r.PushSubscriptions("111", []string{SubTypeCheer})
+			}
+		}()
+	}
+	wg.Wait()
 }

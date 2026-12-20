@@ -33,13 +33,20 @@ import (
 // every change to a broadcaster's overlay subscriptions (see
 // overlay.NewSubscriptionLocks), and overlayEnabledSubs records which overlay
 // subscription types Twitch confirmed per broadcaster, reported in the
-// overlay's ready frame.
+// overlay's ready frame and pushed to a connected overlay as a
+// "subscriptions" frame whenever it changes.
 func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *overlayrelay.KeyedMutex, overlayEnabledSubs *overlayrelay.EnabledSubscriptions) {
 	// Overlay relay. The registry is process-local shared state: the EventSub
 	// webhook writes to it and the websocket endpoint reads from it, so every
 	// overlay route must be handed the same instance.
 	overlayRelay := overlayrelay.NewService(svc)
 	overlayRegistry := overlayrelay.NewRegistry()
+	// Every change to a broadcaster's confirmed overlay subscription types
+	// (boot reconcile, device mint/revoke, settings save, webhook
+	// verification, revocation) reaches their connected overlay as a
+	// "subscriptions" frame. PushSubscriptions never blocks, as OnChange
+	// requires.
+	overlayEnabledSubs.OnChange(overlayRegistry.PushSubscriptions)
 	// One per-broadcaster append+push lock for every overlay event producer
 	// (EventSub webhook, Bits extension, !slots spins). Separate locks per
 	// producer would let two of them push seq N+1 before seq N for the same

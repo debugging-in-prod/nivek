@@ -10,7 +10,6 @@ import (
 	"sort"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
@@ -24,9 +23,10 @@ func sortedTypes(types ...string) []string {
 	return out
 }
 
-// Already-enabled subscriptions count, creates Twitch accepted count, and
-// every failure (403, 5xx, transport error) and every 409 against a
-// subscription Twitch lists as not enabled is left out.
+// Already-enabled subscriptions count. A create Twitch accepted (202) does
+// not count yet (verification pending), and every failure (403, 5xx,
+// transport error) and every 409 against a subscription Twitch lists as not
+// enabled is left out.
 func TestReconcileRecordsEnabledTypes(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{
@@ -51,9 +51,14 @@ func TestReconcileRecordsEnabledTypes(t *testing.T) {
 	enabled := overlayrelay.NewEnabledSubscriptions()
 	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger(), overlayrelay.NewKeyedMutex(), enabled)
 
-	want := sortedTypes(overlayrelay.SubTypeCheer, overlayrelay.SubTypeRaid, overlayrelay.SubTypeRedemption)
+	want := sortedTypes(overlayrelay.SubTypeCheer, overlayrelay.SubTypeRaid)
 	if got := enabled.Enabled("111"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("enabled = %v, want %v", got, want)
+	}
+	// The redemption create was accepted, but is not claimed before its
+	// webhook verification.
+	if !contains(f.created, overlayrelay.SubTypeRedemption+"|111") {
+		t.Fatalf("redemption was not created: %v", f.created)
 	}
 	// Existing enabled ones were not created again.
 	for _, c := range f.created {
@@ -134,8 +139,8 @@ func TestReconcileStaleListDoesNotOverwrite(t *testing.T) {
 	}
 }
 
-// The mint path seeds from Twitch's list, does not re-create enabled types,
-// and records only the creates Twitch accepted.
+// The mint path seeds from Twitch's list and does not re-create enabled
+// types. Creates Twitch accepted are not recorded until verified.
 func TestSubscribeOverlayWebhooksRecordsEnabledTypes(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{
@@ -157,7 +162,7 @@ func TestSubscribeOverlayWebhooksRecordsEnabledTypes(t *testing.T) {
 
 	subscribeOverlayWebhooks(context.Background(), f, overlayCB, "111", quietLogger(), enabled)
 
-	want := sortedTypes(overlayrelay.SubTypeCheer, overlayrelay.SubTypeRedemption, overlayrelay.SubTypePowerUp, overlayrelay.SubTypeRaid)
+	want := []string{overlayrelay.SubTypeRaid}
 	if got := enabled.Enabled("111"); !reflect.DeepEqual(got, want) {
 		t.Fatalf("enabled = %v, want %v", got, want)
 	}
@@ -171,8 +176,9 @@ func TestSubscribeOverlayWebhooksRecordsEnabledTypes(t *testing.T) {
 	}
 }
 
-// With the list down the mint path still creates every type, records only
-// accepted creates, and never claims a 409 it could not confirm.
+// With the list down the mint path still creates every type, and claims
+// neither the accepted (verification-pending) creates nor a 409 it could not
+// confirm, so the broadcaster stays unknown.
 func TestSubscribeOverlayWebhooksListFailure(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{
@@ -187,13 +193,8 @@ func TestSubscribeOverlayWebhooksListFailure(t *testing.T) {
 	if got, want := sorted(f.created), sorted(allTypesFor("111")); got != want {
 		t.Fatalf("attempted = %s, want %s", got, want)
 	}
-	for _, typ := range enabled.Enabled("111") {
-		if typ == overlayrelay.SubTypeFollow {
-			t.Fatal("unconfirmed 409 was claimed as enabled")
-		}
-	}
-	if n := len(enabled.Enabled("111")); n != len(overlaySubTypes)-1 {
-		t.Fatalf("enabled = %v", enabled.Enabled("111"))
+	if types, known := enabled.Known("111"); known {
+		t.Fatalf("unconfirmed creates were recorded: %v", types)
 	}
 }
 
@@ -219,9 +220,11 @@ func TestSyncRedemptionSubscriptionRecordsType(t *testing.T) {
 
 	on := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
 	syncRedemptionSubscription(context.Background(), on, overlayCB, "222", &fakeRewards{configured: map[string]bool{"222": true}}, fakeDevices{}, quietLogger(), enabled)
-	if got := enabled.Enabled("222"); !reflect.DeepEqual(got, []string{overlayrelay.SubTypeRedemption}) {
-		t.Fatalf("after create = %v", got)
+	if got := enabled.Enabled("222"); got != nil {
+		t.Fatalf("after accepted create = %v, want nil until verified", got)
 	}
+	// Webhook verification completes.
+	enabled.Set("222", overlayrelay.SubTypeRedemption, true)
 
 	off := &fakeEventSubClient{existing: []twitcheventsub.EventSubSubscription{
 		sub("r1", overlayrelay.SubTypeRedemption, "222", overlayCB, twitcheventsub.StatusEnabled),
@@ -241,7 +244,8 @@ func TestSyncRedemptionSubscriptionRecordsType(t *testing.T) {
 // The boot reconcile, device mints and device revokes for several
 // broadcasters run concurrently against a goroutine-safe fake of Twitch, with
 // readers polling. Whatever the interleaving, the tracked set must end equal
-// to what Twitch actually holds. Run with -race.
+// to what Twitch actually holds enabled (new creates stay
+// verification-pending in the fake). Run with -race.
 func TestEnabledTypesConcurrentReconcileMintRevoke(t *testing.T) {
 	t.Parallel()
 	ids := []string{"111", "222", "333"}
@@ -286,7 +290,7 @@ func TestEnabledTypesConcurrentReconcileMintRevoke(t *testing.T) {
 
 		for _, id := range ids {
 			// A nil set prints as [], like an empty Twitch store.
-			if got, want := fmt.Sprint(enabled.Enabled(id)), f.types(id); got != want {
+			if got, want := fmt.Sprint(enabled.Enabled(id)), f.enabledTypes(id); got != want {
 				t.Fatalf("iter %d broadcaster %s: tracked %s, Twitch holds %s", iter, id, got, want)
 			}
 		}
@@ -317,10 +321,11 @@ func TestEventSubRevocationClearsType(t *testing.T) {
 	}
 }
 
-// The ready frame carries the broadcaster's confirmed types, sorted, and
-// leaves the field out when nothing is confirmed, the broadcaster was never
-// reconciled, or the Twitch id lookup fails.
-func TestConnectReadyFrameEnabledSubscriptionTypes(t *testing.T) {
+// The ready frame carries the broadcaster's confirmed types, sorted. Once
+// the broadcaster is known the field is present even when empty; it is left
+// out when the broadcaster was never reconciled or the Twitch id lookup
+// fails.
+func TestConnectReadyFrameEnabledEventTypes(t *testing.T) {
 	t.Parallel()
 	enabled := overlayrelay.NewEnabledSubscriptions()
 	enabled.Set("111", overlayrelay.SubTypeRaid, true)
@@ -329,29 +334,34 @@ func TestConnectReadyFrameEnabledSubscriptionTypes(t *testing.T) {
 	for name, tc := range map[string]struct {
 		relay   *fakeConnectRelay
 		enabled *overlayrelay.EnabledSubscriptions
-		want    []string
+		want    string
 	}{
-		"confirmed":          {&fakeConnectRelay{twitchID: "111"}, enabled, sortedTypes(overlayrelay.SubTypeRedemption, overlayrelay.SubTypeRaid)},
-		"never reconciled":   {&fakeConnectRelay{twitchID: "999"}, enabled, nil},
-		"no twitch id":       {&fakeConnectRelay{}, enabled, nil},
-		"lookup failure":     {&fakeConnectRelay{twitchID: "111", twitchErr: errors.New("db down")}, enabled, nil},
-		"tracking not wired": {&fakeConnectRelay{twitchID: "111"}, nil, nil},
+		"confirmed":          {&fakeConnectRelay{twitchID: "111"}, enabled, `{"type":"ready","enabled_event_types":["channel.channel_points_custom_reward_redemption.add","channel.raid"]}`},
+		"never reconciled":   {&fakeConnectRelay{twitchID: "999"}, enabled, `{"type":"ready"}`},
+		"no twitch id":       {&fakeConnectRelay{}, enabled, `{"type":"ready"}`},
+		"lookup failure":     {&fakeConnectRelay{twitchID: "111", twitchErr: errors.New("db down")}, enabled, `{"type":"ready"}`},
+		"tracking not wired": {&fakeConnectRelay{twitchID: "111"}, nil, `{"type":"ready"}`},
 		"cleared after claim": {&fakeConnectRelay{twitchID: "222"}, func() *overlayrelay.EnabledSubscriptions {
 			e := overlayrelay.NewEnabledSubscriptions()
 			e.Set("222", overlayrelay.SubTypeFollow, true)
 			e.Set("222", overlayrelay.SubTypeFollow, false)
 			return e
-		}(), nil},
+		}(), `{"type":"ready","enabled_event_types":[]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn, ctx := dialConnectEnabled(t, tc.relay, tc.enabled, 0)
-			frames := readFrames(t, ctx, conn, 1, 2*time.Second)
-			if len(frames) != 1 || frames[0].Type != overlayrelay.MsgReady {
-				t.Fatalf("frames = %s", frameSummary(frames))
-			}
-			if !reflect.DeepEqual(frames[0].EnabledSubscriptionTypes, tc.want) {
-				t.Fatalf("enabled_subscription_types = %v, want %v", frames[0].EnabledSubscriptionTypes, tc.want)
+			if got := readRaw(t, ctx, conn); got != tc.want {
+				t.Fatalf("ready = %s\nwant    %s", got, tc.want)
 			}
 		})
 	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }

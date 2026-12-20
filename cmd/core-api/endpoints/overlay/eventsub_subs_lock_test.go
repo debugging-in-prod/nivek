@@ -45,7 +45,9 @@ func (f *statefulTwitch) create(subType, broadcaster string) (twitcheventsub.Sub
 	}
 	f.nextID++
 	id := fmt.Sprintf("new%d", f.nextID)
-	f.subs[id] = sub(id, subType, broadcaster, overlayCB, twitcheventsub.StatusEnabled)
+	// Like Twitch, a new webhook subscription waits for its callback to be
+	// verified; nothing in these tests answers the challenge.
+	f.subs[id] = sub(id, subType, broadcaster, overlayCB, "webhook_callback_verification_pending")
 	return twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}, nil
 }
 
@@ -108,6 +110,21 @@ func (f *statefulTwitch) types(broadcaster string) string {
 	var out []string
 	for _, s := range f.subs {
 		if s.OwnerUserID() == broadcaster {
+			out = append(out, s.Type)
+		}
+	}
+	sort.Strings(out)
+	return fmt.Sprint(out)
+}
+
+// enabledTypes returns the sorted subscription types Twitch holds with status
+// "enabled" for broadcaster.
+func (f *statefulTwitch) enabledTypes(broadcaster string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, s := range f.subs {
+		if s.OwnerUserID() == broadcaster && s.Status == twitcheventsub.StatusEnabled {
 			out = append(out, s.Type)
 		}
 	}

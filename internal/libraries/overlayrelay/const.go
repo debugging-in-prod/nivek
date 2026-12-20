@@ -12,6 +12,7 @@ package overlayrelay
 
 import (
 	"encoding/json"
+	"sort"
 	"time"
 
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
@@ -358,6 +359,12 @@ const (
 	MsgReady = "ready"
 	MsgEvent = "event"
 	MsgPong  = "pong"
+	// MsgSubscriptions carries the broadcaster's updated enabled_event_types
+	// whenever the set changes while their overlay is connected
+	// (SubscriptionsFrame). It has no seq and is never stored, so it moves no
+	// cursor and plays no part in replay. Overlays that only know ready, event
+	// and pong ignore the unknown type.
+	MsgSubscriptions = "subscriptions"
 )
 
 // Hello is the first frame the overlay sends. Since is the last seq it durably
@@ -378,14 +385,44 @@ type ClientFrame struct {
 // MsgEvent frames -- it is a named field rather than an embedded one because
 // encoding/json cannot marshal a nil embedded struct pointer.
 //
-// EnabledSubscriptionTypes is set only on the MsgReady frame: the overlay
-// EventSub subscription types Twitch has confirmed enabled for this
-// broadcaster (see EnabledSubscriptions), sorted. It is omitted when none are
-// confirmed, including before the first reconcile for the broadcaster, so an
-// overlay must treat a missing type as "not delivered by nivek". Overlays that
+// EnabledEventTypes is set only on MsgReady and MsgSubscriptions frames: the
+// overlay EventSub subscription types Twitch has confirmed enabled for this
+// broadcaster (see EnabledSubscriptions), sorted. When present it is
+// authoritative, and it may be an empty list (nivek confirms none). It is a
+// pointer so that "absent" and "empty" stay distinct on the wire: the ready
+// frame leaves it out while nothing is known for the broadcaster yet (before
+// the first reconcile, or when the Twitch id lookup failed), and a
+// MsgSubscriptions frame always carries it. Either way an overlay must treat
+// a type that is not listed as "not delivered by nivek". Overlays that
 // predate it ignore the unknown field.
 type ServerFrame struct {
-	Type                     string   `json:"type"`
-	Event                    *Event   `json:"event,omitempty"`
-	EnabledSubscriptionTypes []string `json:"enabled_subscription_types,omitempty"`
+	Type              string    `json:"type"`
+	Event             *Event    `json:"event,omitempty"`
+	EnabledEventTypes *[]string `json:"enabled_event_types,omitempty"`
+}
+
+// SubscriptionsFrame builds the MsgSubscriptions frame for types: a sorted
+// copy, never nil, so the JSON always carries "enabled_event_types" (as []
+// when empty).
+func SubscriptionsFrame(types []string) ServerFrame {
+	return ServerFrame{Type: MsgSubscriptions, EnabledEventTypes: eventTypes(types)}
+}
+
+// ReadyFrame builds the MsgReady frame. EnabledEventTypes carries types (a
+// sorted copy, [] when empty) when known is true and is left out otherwise,
+// as EnabledSubscriptions.Known reports them.
+func ReadyFrame(types []string, known bool) ServerFrame {
+	frame := ServerFrame{Type: MsgReady}
+	if known {
+		frame.EnabledEventTypes = eventTypes(types)
+	}
+	return frame
+}
+
+// eventTypes returns a sorted, non-nil copy of types for EnabledEventTypes.
+func eventTypes(types []string) *[]string {
+	out := make([]string, len(types))
+	copy(out, types)
+	sort.Strings(out)
+	return &out
 }
