@@ -85,6 +85,11 @@ undone.** Deduplication happens at ingest too, but the overlay is the last line.
 | `cheer` | Twitch EventSub `channel.cheer` | `CheerPayload` |
 | `redemption` | Twitch EventSub `channel.channel_points_custom_reward_redemption.add` | `RedemptionPayload` |
 | `power_up` | Twitch EventSub `channel.custom_power_up_redemption.add` | `PowerUpPayload` |
+| `follow` | Twitch EventSub `channel.follow` (v2) | `FollowPayload`: `user_id`, `user_login`, `user_name`, `followed_at` |
+| `subscribe` | Twitch EventSub `channel.subscribe` (new subs, including each gifted recipient) | `SubscribePayload`: `user_id`, `user_login`, `user_name`, `tier`, `is_gift` |
+| `sub_gift` | Twitch EventSub `channel.subscription.gift` (one per gift batch, gifter's side) | `SubGiftPayload`: `user_id`, `user_login`, `user_name` (all `""` when anonymous), `is_anonymous`, `tier`, `total`, `cumulative_total` (omitempty) |
+| `resub` | Twitch EventSub `channel.subscription.message` (a resub shared in chat) | `ResubPayload`: `user_id`, `user_login`, `user_name`, `tier`, `message`, `cumulative_months`, `streak_months` (omitempty), `duration_months` |
+| `raid` | Twitch EventSub `channel.raid` with `to_broadcaster_user_id` (incoming raids only) | `RaidPayload`: `from_broadcaster_user_id`, `from_broadcaster_user_login`, `from_broadcaster_user_name`, `viewers` |
 | `extension` | `POST /api/overlay/extension` (verified Bits receipt) | `ExtensionPayload` |
 | `slots` | `POST /api/bot/slots/spin` (a `!slots` chat spin, via the bot) | `SlotsPayload` |
 | `roulette` | `POST /api/bot/roulette/spin` (a `!roulette` chat spin, via the bot) | `RoulettePayload` |
@@ -112,6 +117,53 @@ The rule and the settings are documented in
 `internal/libraries/slots/channel_points.go`. A failed credit returns 500 so
 Twitch retries. The retried event is already in the log, so it isn't pushed to
 the overlay again.
+
+### `follow`, `subscribe`, `sub_gift`, `resub` and `raid`
+
+Audience events, relayed so an overlay can show follow, sub and raid alerts
+without its own Twitch client id and secret. They use the same envelope as
+every other kind (`seq`, `id`, `ts`, `kind`, `data`), the event `id` is the
+Twitch message id (so a Twitch retry is stored once), and none of them counts
+toward a Bits goal.
+
+```json
+{"type":"event","event":{"seq":430,"kind":"sub_gift","id":"b2c3…","ts":"…",
+  "data":{"user_id":"","user_login":"","user_name":"","is_anonymous":true,
+          "tier":"1000","total":5}}}
+{"type":"event","event":{"seq":431,"kind":"raid","id":"c3d4…","ts":"…",
+  "data":{"from_broadcaster_user_id":"1234","from_broadcaster_user_login":"cool_user",
+          "from_broadcaster_user_name":"Cool_User","viewers":9001}}}
+```
+
+- `tier` is Twitch's string: `"1000"`, `"2000"` or `"3000"`.
+- **Gifts arrive twice; don't double-count them.** A gift of N subs produces one
+  `sub_gift` (the gifter, `total` N) **and** N `subscribe` events, one per
+  recipient, each with `is_gift: true`. Twitch's delivery order between them
+  isn't guaranteed. An overlay that celebrates the gift from `sub_gift` should
+  ignore `subscribe` with `is_gift: true` (or show it only as a small
+  per-recipient line), and one that counts subs should count either the
+  `subscribe` events or `sub_gift.total`, not both.
+- `sub_gift` from an anonymous gifter has `is_anonymous: true` and empty
+  `user_id`, `user_login` and `user_name` (the fields are still present).
+  `cumulative_total` is the gifter's all-time gift count in the channel and is
+  omitted when Twitch sends null (anonymous, or the gifter hides it).
+- `resub` is only sent when the viewer shares their resub in chat; a silent
+  renewal produces no event. `message` is the plain text (emote positions are
+  dropped) and may be `""`. `streak_months` is omitted when the viewer doesn't
+  share their streak. `duration_months` is the length of the purchase just
+  made (1 for a monthly renewal).
+- `followed_at` is Twitch's RFC 3339 timestamp, passed through unchanged.
+- `raid` is incoming only: the relay subscribes to `channel.raid` with
+  `to_broadcaster_user_id` set to the broadcaster, so the `from_*` fields are
+  the raider. Raids the broadcaster sends elsewhere are never subscribed to; if
+  one arrives on the overlay callback (condition `from_broadcaster_user_id`)
+  it is acknowledged and dropped, not stored.
+- Follows are not rate limited or deduplicated per follower beyond the Twitch
+  message id: a follow-bot wave writes one `follow` row per follow, and an
+  unfollow/refollow is a new event. An overlay replaying after a long gap gets
+  every one of them, so it should throttle or collapse follow alerts itself.
+- Overlays that predate these kinds log them as unknown and still advance
+  their cursor, so adding them changes nothing for existing clients.
 
 ### `slots`
 
@@ -460,8 +512,15 @@ core-api creates the overlay's EventSub subscriptions itself
 and secret, separate from the bot's own subscriptions:
 
 - **On device mint** (`POST /api/overlay/device`), `subscribeOverlayWebhooks`
-  creates the cheer, redemption and power-up subscriptions for that
-  broadcaster (a 409 means it already exists). Revoking the broadcaster's last
+  creates every overlay subscription for that broadcaster (a 409 means it
+  already exists): `channel.cheer`, the channel points redemption,
+  `channel.custom_power_up_redemption.add`, `channel.follow` v2
+  (`broadcaster_user_id` and `moderator_user_id` both the broadcaster),
+  `channel.subscribe`, `channel.subscription.gift`,
+  `channel.subscription.message`, and `channel.raid` with
+  `to_broadcaster_user_id` (incoming raids only; that condition has no
+  `broadcaster_user_id`, so the subscription code matches subscriptions to a
+  broadcaster with `EventSubSubscription.OwnerUserID`). Revoking the broadcaster's last
   active device removes them (`unsubscribeOverlayWebhooks`), except the
   redemption subscription when the broadcaster buys coins with channel points.
 - **On a Currency & Slots settings save** (`PUT /api/currency/settings`), the
@@ -469,10 +528,16 @@ and secret, separate from the bot's own subscriptions:
   `channel_points_reward_id` is set, or deleted when it is off and they have no
   active device (`NewChannelPointsSubscriptionSync`, in the background).
 - **On core-api boot**, `ReconcileOverlaySubscriptions` converges Twitch's
-  overlay subscriptions: broadcasters with an active device get all three
-  types, broadcasters with channel points set but no device get only the
+  overlay subscriptions: broadcasters with an active device get every type
+  above, broadcasters with channel points set but no device get only the
   redemption type. Missing ones are created, anything else is pruned.
 - All of these are no-ops when the overlay EventSub callback/secret are unset.
+- Each type is created on its own and a failure is never fatal: a 403 (the
+  broadcaster signed in before that type's scope was requested:
+  `bits:read`, `channel:read:redemptions`, `moderator:read:followers` or
+  `channel:read:subscriptions`; raids need none) is logged with the missing
+  scope and skipped, a 409 is logged as already subscribed, and any other
+  error is logged; the remaining types are still created.
 - A redemption for a broadcaster with no active device is credited as coins
   but not written to the relay log (there is no overlay to feed, and a device
   minted later must not replay it).
@@ -487,7 +552,8 @@ The overlay-side client is `RSNivekRelay.gd` in the overlay repo
 as `since`, and acts on `cheer`, `power_up` and `extension`. `redemption` frames
 are received (so the cursor advances) but left to the overlay's direct Twitch
 path. Any other kind, including `goal` and `goal_unlocked` until the overlay
-ships its goal bar, is logged as unknown with a warning and skipped; the cursor
+ships its goal bar and `follow`, `subscribe`, `sub_gift`, `resub` and `raid`
+until it handles them, is logged as unknown with a warning and skipped; the cursor
 still advances for sequenced events.
 
 ## Not yet built
@@ -496,8 +562,11 @@ still advances for sequenced events.
   the nivek side; the overlay change that animates them is a separate PR.
 - **Goal bar in the overlay.** `goal` / `goal_unlocked` and the after-ready
   state frame are live on the nivek side; drawing them is a separate overlay PR.
-- Broadcasters authorised before `bits:read` and `channel:read:redemptions` were
-  added to the OAuth scope string hold tokens without them and must sign in
-  again. A 403 from subscription creation is logged and skipped (it heals when
+- **Follow, sub and raid alerts in the overlay.** The kinds above are live on
+  the nivek side; acting on them in `RSNivekRelay.gd` (in place of the
+  overlay's own Twitch client) is a separate overlay PR.
+- Broadcasters authorised before `bits:read`, `channel:read:redemptions`,
+  `moderator:read:followers` and `channel:read:subscriptions` were added to
+  the OAuth scope string hold tokens without them and must sign in again. A 403 from subscription creation is logged and skipped (it heals when
   they next sign in); `cmd/eventsub-healthcheck` is the natural place to detect
   it proactively.

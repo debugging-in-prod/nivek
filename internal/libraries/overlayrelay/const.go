@@ -35,6 +35,15 @@ const (
 	KindRedemption Kind = "redemption"
 	KindPowerUp    Kind = "power_up"
 	KindExtension  Kind = "extension"
+	// KindFollow, KindSubscribe, KindSubGift, KindResub and KindRaid are the
+	// channel.follow, channel.subscribe, channel.subscription.gift,
+	// channel.subscription.message and (incoming) channel.raid notifications.
+	// None counts toward a Bits goal.
+	KindFollow    Kind = "follow"
+	KindSubscribe Kind = "subscribe"
+	KindSubGift   Kind = "sub_gift"
+	KindResub     Kind = "resub"
+	KindRaid      Kind = "raid"
 	// KindSlots is a !slots spin result. Produced by core-api's bot spin
 	// endpoint (POST /bot/slots/spin), not by Twitch EventSub.
 	KindSlots Kind = "slots"
@@ -193,6 +202,72 @@ type PowerUpPayload struct {
 	Bits         int    `json:"bits"`
 	PowerUpID    string `json:"power_up_id"`
 	PowerUpTitle string `json:"power_up_title"`
+}
+
+// FollowPayload is the subset of channel.follow (v2) an overlay needs.
+// FollowedAt is Twitch's RFC 3339 timestamp, passed through as sent.
+type FollowPayload struct {
+	UserID     string `json:"user_id"`
+	UserLogin  string `json:"user_login"`
+	UserName   string `json:"user_name"`
+	FollowedAt string `json:"followed_at"`
+}
+
+// SubscribePayload is the subset of channel.subscribe an overlay needs. Tier
+// is Twitch's "1000", "2000" or "3000". Every gifted recipient also fires one
+// of these with IsGift true, alongside the gifter's single KindSubGift, so an
+// overlay that celebrates gifts from sub_gift must not count these again.
+type SubscribePayload struct {
+	UserID    string `json:"user_id"`
+	UserLogin string `json:"user_login"`
+	UserName  string `json:"user_name"`
+	Tier      string `json:"tier"`
+	IsGift    bool   `json:"is_gift"`
+}
+
+// SubGiftPayload is the subset of channel.subscription.gift an overlay needs:
+// one event per gift batch, from the gifter's side. An anonymous gift carries
+// no gifter identity, so the user fields are "" (still present) and
+// IsAnonymous is true. Total is the number of subs in this batch.
+// CumulativeTotal is the gifter's all-time count in the channel; Twitch sends
+// null when the gift is anonymous or the gifter hides it, so it is omitted
+// then.
+type SubGiftPayload struct {
+	UserID          string `json:"user_id"`
+	UserLogin       string `json:"user_login"`
+	UserName        string `json:"user_name"`
+	IsAnonymous     bool   `json:"is_anonymous"`
+	Tier            string `json:"tier"`
+	Total           int    `json:"total"`
+	CumulativeTotal int    `json:"cumulative_total,omitempty"`
+}
+
+// ResubPayload is the subset of channel.subscription.message (a resub the
+// viewer chose to share in chat) an overlay needs. Message is the plain text
+// of event.message (emote positions are dropped). StreakMonths is null from
+// Twitch when the viewer does not share their streak, so it is omitted then.
+// DurationMonths is the length of the subscription just bought (1 for a
+// monthly renewal, more for a multi-month purchase).
+type ResubPayload struct {
+	UserID           string `json:"user_id"`
+	UserLogin        string `json:"user_login"`
+	UserName         string `json:"user_name"`
+	Tier             string `json:"tier"`
+	Message          string `json:"message"`
+	CumulativeMonths int    `json:"cumulative_months"`
+	StreakMonths     int    `json:"streak_months,omitempty"`
+	DurationMonths   int    `json:"duration_months"`
+}
+
+// RaidPayload is the subset of an incoming channel.raid an overlay needs: who
+// raided the broadcaster and with how many viewers. Raids the broadcaster
+// sends to another channel are never subscribed to and are ignored if one
+// arrives (see ParseNotification).
+type RaidPayload struct {
+	FromBroadcasterUserID    string `json:"from_broadcaster_user_id"`
+	FromBroadcasterUserLogin string `json:"from_broadcaster_user_login"`
+	FromBroadcasterUserName  string `json:"from_broadcaster_user_name"`
+	Viewers                  int    `json:"viewers"`
 }
 
 // ExtensionPayload is a Bits interaction redeemed through the Twitch Extension

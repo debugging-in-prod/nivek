@@ -39,7 +39,7 @@ func (f *statefulTwitch) create(subType, broadcaster string) (twitcheventsub.Sub
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, s := range f.subs {
-		if s.Type == subType && s.Condition.BroadcasterUserID == broadcaster {
+		if s.Type == subType && s.OwnerUserID() == broadcaster {
 			return twitcheventsub.SubscribeResult{StatusCode: http.StatusConflict}, nil
 		}
 	}
@@ -59,6 +59,26 @@ func (f *statefulTwitch) SubscribeChannelPointsRedemptionAdd(_ context.Context, 
 
 func (f *statefulTwitch) SubscribeCustomPowerUpRedemptionAdd(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
 	return f.create(overlayrelay.SubTypePowerUp, id)
+}
+
+func (f *statefulTwitch) SubscribeChannelFollow(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.create(overlayrelay.SubTypeFollow, id)
+}
+
+func (f *statefulTwitch) SubscribeChannelSubscribe(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.create(overlayrelay.SubTypeSubscribe, id)
+}
+
+func (f *statefulTwitch) SubscribeChannelSubscriptionGift(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.create(overlayrelay.SubTypeSubGift, id)
+}
+
+func (f *statefulTwitch) SubscribeChannelSubscriptionMessage(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.create(overlayrelay.SubTypeResub, id)
+}
+
+func (f *statefulTwitch) SubscribeChannelRaidIncoming(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.create(overlayrelay.SubTypeRaid, id)
 }
 
 func (f *statefulTwitch) ListEventSubSubscriptions(context.Context) ([]twitcheventsub.EventSubSubscription, error) {
@@ -87,7 +107,7 @@ func (f *statefulTwitch) types(broadcaster string) string {
 	defer f.mu.Unlock()
 	var out []string
 	for _, s := range f.subs {
-		if s.Condition.BroadcasterUserID == broadcaster {
+		if s.OwnerUserID() == broadcaster {
 			out = append(out, s.Type)
 		}
 	}
@@ -209,7 +229,7 @@ func TestSubscriptionLockRevokeVsMint(t *testing.T) {
 		func() { state.set(true, false) },
 		func(ctx context.Context) { subscribeOverlayWebhooks(ctx, f, "222", quietLogger()) },
 	)
-	want := []string{overlayrelay.SubTypeCheer, overlayrelay.SubTypeRedemption, overlayrelay.SubTypePowerUp}
+	want := append([]string(nil), overlaySubTypes...)
 	sort.Strings(want)
 	if got := f.types("222"); got != fmt.Sprint(want) {
 		t.Fatalf("subs for 222 = %s, want every overlay type for the new device", got)
@@ -230,7 +250,7 @@ func TestSubscriptionLockSettingsOffVsMint(t *testing.T) {
 		func() { state.set(true, false) },
 		func(ctx context.Context) { subscribeOverlayWebhooks(ctx, f, "222", quietLogger()) },
 	)
-	want := []string{overlayrelay.SubTypeCheer, overlayrelay.SubTypeRedemption, overlayrelay.SubTypePowerUp}
+	want := append([]string(nil), overlaySubTypes...)
 	sort.Strings(want)
 	if got := f.types("222"); got != fmt.Sprint(want) {
 		t.Fatalf("subs for 222 = %s, want every overlay type", got)
@@ -279,7 +299,7 @@ func TestSubscriptionLockConvergesUnderConcurrency(t *testing.T) {
 		})
 	}()
 	wg.Wait()
-	want := []string{overlayrelay.SubTypeCheer, overlayrelay.SubTypeRedemption, overlayrelay.SubTypePowerUp}
+	want := append([]string(nil), overlaySubTypes...)
 	sort.Strings(want)
 	if got := f.types("222"); got != fmt.Sprint(want) {
 		t.Fatalf("subs for 222 = %s, want every overlay type", got)

@@ -102,7 +102,7 @@ func main() {
 	}
 	byBroadcaster := make(map[string][]twitcheventsub.EventSubSubscription)
 	for _, s := range allSubs {
-		byBroadcaster[s.Condition.BroadcasterUserID] = append(byBroadcaster[s.Condition.BroadcasterUserID], s)
+		byBroadcaster[s.OwnerUserID()] = append(byBroadcaster[s.OwnerUserID()], s)
 	}
 	log.Printf("found %d total EventSub subscriptions across the app", len(allSubs))
 
@@ -217,14 +217,14 @@ func listSubscriptions(users []user.User, byBroadcaster map[string][]twitchevent
 
 	var orphans []twitcheventsub.EventSubSubscription
 	for _, s := range all {
-		if _, ok := optedIn[s.Condition.BroadcasterUserID]; !ok {
+		if _, ok := optedIn[s.OwnerUserID()]; !ok {
 			orphans = append(orphans, s)
 		}
 	}
 	if len(orphans) > 0 {
 		fmt.Printf("\norphan subscriptions (broadcaster not in the opted-in set):\n")
 		for _, s := range orphans {
-			fmt.Printf("  %-15s %-42s bid=%s cb=%s\n", s.Type, s.Status, s.Condition.BroadcasterUserID, s.Transport.Callback)
+			fmt.Printf("  %-15s %-42s bid=%s cb=%s\n", s.Type, s.Status, s.OwnerUserID(), s.Transport.Callback)
 		}
 	}
 }
@@ -247,7 +247,7 @@ func pruneOrphanSubscriptions(
 
 	var orphans []twitcheventsub.EventSubSubscription
 	for _, s := range all {
-		if _, ok := optedIn[s.Condition.BroadcasterUserID]; !ok {
+		if _, ok := optedIn[s.OwnerUserID()]; !ok {
 			orphans = append(orphans, s)
 		}
 	}
@@ -260,15 +260,15 @@ func pruneOrphanSubscriptions(
 	var deleted, failed int
 	for i, s := range orphans {
 		if dryRun {
-			log.Printf("WOULD DELETE %s %s bid=%s id=%s", s.Type, s.Status, s.Condition.BroadcasterUserID, s.ID)
+			log.Printf("WOULD DELETE %s %s bid=%s id=%s", s.Type, s.Status, s.OwnerUserID(), s.ID)
 			continue
 		}
 		if err := client.DeleteEventSubSubscription(ctx, s.ID); err != nil {
 			failed++
-			log.Printf("FAIL delete %s bid=%s id=%s: %v", s.Type, s.Condition.BroadcasterUserID, s.ID, err)
+			log.Printf("FAIL delete %s bid=%s id=%s: %v", s.Type, s.OwnerUserID(), s.ID, err)
 		} else {
 			deleted++
-			log.Printf("deleted %s bid=%s id=%s", s.Type, s.Condition.BroadcasterUserID, s.ID)
+			log.Printf("deleted %s bid=%s id=%s", s.Type, s.OwnerUserID(), s.ID)
 		}
 		if i < len(orphans)-1 && delay > 0 {
 			time.Sleep(delay)

@@ -207,7 +207,7 @@ func TestParseNotificationRejects(t *testing.T) {
 	}
 
 	t.Run("unsupported type is distinguishable", func(t *testing.T) {
-		body := `{"subscription":{"type":"channel.follow","condition":{"broadcaster_user_id":"1"}},"event":{}}`
+		body := `{"subscription":{"type":"channel.ban","condition":{"broadcaster_user_id":"1"}},"event":{}}`
 		_, err := ParseNotification(withID(), []byte(body))
 		if !errors.Is(err, ErrUnsupportedType) {
 			t.Fatalf("err = %v, want ErrUnsupportedType", err)
@@ -233,6 +233,257 @@ func TestParseNotificationRejects(t *testing.T) {
 			t.Fatal("accepted malformed json")
 		}
 	})
+}
+
+// The bodies below are Twitch's documented webhook notification samples for
+// each type
+// (https://dev.twitch.tv/docs/eventsub/eventsub-reference/), trimmed of
+// transport and timestamps the parser ignores.
+func TestParseNotificationAudienceEvents(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		wantKind    Kind
+		broadcaster string
+		// wantPayload is the exact wire payload: field set, order and
+		// omitempty behaviour are the contract with the overlay.
+		wantPayload string
+	}{
+		{
+			name: "follow v2",
+			body: `{
+				"subscription": {"id":"f1c2a387-161a-49f9-a165-0f21d7a4e1c4","type":"channel.follow","version":"2",
+				                 "status":"enabled","cost":0,
+				                 "condition":{"broadcaster_user_id":"1337","moderator_user_id":"1337"}},
+				"event": {"user_id":"1234","user_login":"cool_user","user_name":"Cool_User",
+				          "broadcaster_user_id":"1337","broadcaster_user_login":"cooler_user","broadcaster_user_name":"Cooler_User",
+				          "followed_at":"2020-07-15T18:16:11.17106713Z"}
+			}`,
+			wantKind:    KindFollow,
+			broadcaster: "1337",
+			wantPayload: `{"user_id":"1234","user_login":"cool_user","user_name":"Cool_User","followed_at":"2020-07-15T18:16:11.17106713Z"}`,
+		},
+		{
+			name: "subscribe",
+			body: `{
+				"subscription": {"type":"channel.subscribe","version":"1","condition":{"broadcaster_user_id":"1337"}},
+				"event": {"user_id":"1234","user_login":"cool_user","user_name":"Cool_User",
+				          "broadcaster_user_id":"1337","broadcaster_user_login":"cooler_user","broadcaster_user_name":"Cooler_User",
+				          "tier":"1000","is_gift":false}
+			}`,
+			wantKind:    KindSubscribe,
+			broadcaster: "1337",
+			wantPayload: `{"user_id":"1234","user_login":"cool_user","user_name":"Cool_User","tier":"1000","is_gift":false}`,
+		},
+		{
+			name: "subscribe from a gift (recipient side)",
+			body: `{
+				"subscription": {"type":"channel.subscribe","version":"1","condition":{"broadcaster_user_id":"1337"}},
+				"event": {"user_id":"5678","user_login":"lucky_user","user_name":"Lucky_User",
+				          "broadcaster_user_id":"1337","broadcaster_user_login":"cooler_user","broadcaster_user_name":"Cooler_User",
+				          "tier":"2000","is_gift":true}
+			}`,
+			wantKind:    KindSubscribe,
+			broadcaster: "1337",
+			wantPayload: `{"user_id":"5678","user_login":"lucky_user","user_name":"Lucky_User","tier":"2000","is_gift":true}`,
+		},
+		{
+			name: "sub gift",
+			body: `{
+				"subscription": {"type":"channel.subscription.gift","version":"1","condition":{"broadcaster_user_id":"1337"}},
+				"event": {"user_id":"1234","user_login":"cool_user","user_name":"Cool_User",
+				          "broadcaster_user_id":"1337","broadcaster_user_login":"cooler_user","broadcaster_user_name":"Cooler_User",
+				          "total":2,"tier":"1000","cumulative_total":284,"is_anonymous":false}
+			}`,
+			wantKind:    KindSubGift,
+			broadcaster: "1337",
+			wantPayload: `{"user_id":"1234","user_login":"cool_user","user_name":"Cool_User","is_anonymous":false,"tier":"1000","total":2,"cumulative_total":284}`,
+		},
+		{
+			// Anonymous gifts send null gifter fields and a null
+			// cumulative_total: identity stays present but empty, and
+			// cumulative_total is omitted.
+			name: "anonymous sub gift",
+			body: `{
+				"subscription": {"type":"channel.subscription.gift","version":"1","condition":{"broadcaster_user_id":"1337"}},
+				"event": {"user_id":null,"user_login":null,"user_name":null,
+				          "broadcaster_user_id":"1337","broadcaster_user_login":"cooler_user","broadcaster_user_name":"Cooler_User",
+				          "total":5,"tier":"3000","cumulative_total":null,"is_anonymous":true}
+			}`,
+			wantKind:    KindSubGift,
+			broadcaster: "1337",
+			wantPayload: `{"user_id":"","user_login":"","user_name":"","is_anonymous":true,"tier":"3000","total":5}`,
+		},
+		{
+			name: "resub message",
+			body: `{
+				"subscription": {"type":"channel.subscription.message","version":"1","condition":{"broadcaster_user_id":"1337"}},
+				"event": {"user_id":"1234","user_login":"cool_user","user_name":"Cool_User",
+				          "broadcaster_user_id":"1337","broadcaster_user_login":"cooler_user","broadcaster_user_name":"Cooler_User",
+				          "tier":"1000",
+				          "message":{"text":"Love the stream! FevziGG","emotes":[{"begin":23,"end":30,"id":"302976485"}]},
+				          "cumulative_months":15,"streak_months":1,"duration_months":6}
+			}`,
+			wantKind:    KindResub,
+			broadcaster: "1337",
+			wantPayload: `{"user_id":"1234","user_login":"cool_user","user_name":"Cool_User","tier":"1000","message":"Love the stream! FevziGG","cumulative_months":15,"streak_months":1,"duration_months":6}`,
+		},
+		{
+			// streak_months is null when the viewer does not share it.
+			name: "resub message without shared streak",
+			body: `{
+				"subscription": {"type":"channel.subscription.message","version":"1","condition":{"broadcaster_user_id":"1337"}},
+				"event": {"user_id":"1234","user_login":"cool_user","user_name":"Cool_User",
+				          "tier":"2000","message":{"text":"","emotes":null},
+				          "cumulative_months":3,"streak_months":null,"duration_months":1}
+			}`,
+			wantKind:    KindResub,
+			broadcaster: "1337",
+			wantPayload: `{"user_id":"1234","user_login":"cool_user","user_name":"Cool_User","tier":"2000","message":"","cumulative_months":3,"duration_months":1}`,
+		},
+		{
+			// The incoming-raid condition has to_broadcaster_user_id and no
+			// broadcaster_user_id; the log is keyed on the raided channel.
+			name: "incoming raid",
+			body: `{
+				"subscription": {"type":"channel.raid","version":"1","condition":{"to_broadcaster_user_id":"1337"}},
+				"event": {"from_broadcaster_user_id":"1234","from_broadcaster_user_login":"cool_user","from_broadcaster_user_name":"Cool_User",
+				          "to_broadcaster_user_id":"1337","to_broadcaster_user_login":"cooler_user","to_broadcaster_user_name":"Cooler_User",
+				          "viewers":9001}
+			}`,
+			wantKind:    KindRaid,
+			broadcaster: "1337",
+			wantPayload: `{"from_broadcaster_user_id":"1234","from_broadcaster_user_login":"cool_user","from_broadcaster_user_name":"Cool_User","viewers":9001}`,
+		},
+		{
+			// Twitch lists both keys on raid conditions, the unused one empty.
+			name: "incoming raid with empty from_broadcaster_user_id in condition",
+			body: `{
+				"subscription": {"type":"channel.raid","version":"1",
+				                 "condition":{"from_broadcaster_user_id":"","to_broadcaster_user_id":"1337"}},
+				"event": {"from_broadcaster_user_id":"1234","from_broadcaster_user_login":"cool_user","from_broadcaster_user_name":"Cool_User",
+				          "to_broadcaster_user_id":"1337","viewers":3}
+			}`,
+			wantKind:    KindRaid,
+			broadcaster: "1337",
+			wantPayload: `{"from_broadcaster_user_id":"1234","from_broadcaster_user_login":"cool_user","from_broadcaster_user_name":"Cool_User","viewers":3}`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			header := http.Header{}
+			header.Set(twitchsig.HeaderMessageID, "msg-"+tc.name)
+			in, err := ParseNotification(header, []byte(tc.body))
+			if err != nil {
+				t.Fatalf("ParseNotification: %v", err)
+			}
+			if in.Kind != tc.wantKind {
+				t.Fatalf("kind = %q, want %q", in.Kind, tc.wantKind)
+			}
+			if in.BroadcasterUserID != tc.broadcaster {
+				t.Fatalf("broadcaster = %q, want %q", in.BroadcasterUserID, tc.broadcaster)
+			}
+			if in.TwitchMessageID != "msg-"+tc.name {
+				t.Fatalf("message id = %q", in.TwitchMessageID)
+			}
+			if string(in.Payload) != tc.wantPayload {
+				t.Fatalf("payload =\n  %s\nwant\n  %s", in.Payload, tc.wantPayload)
+			}
+		})
+	}
+}
+
+func TestParseNotificationAudienceRejects(t *testing.T) {
+	withID := func() http.Header {
+		h := http.Header{}
+		h.Set(twitchsig.HeaderMessageID, "msg-1")
+		return h
+	}
+
+	tests := []struct {
+		name   string
+		header http.Header
+		body   string
+		// unsupported: the error must be ErrUnsupportedType (acknowledged,
+		// never retried); otherwise it must be a plain parse error.
+		unsupported bool
+	}{
+		{
+			// Outgoing raids (the broadcaster raiding someone else) are
+			// ignored: the relay never subscribes to them, and the overlay
+			// should not celebrate the streamer leaving.
+			name:        "outgoing raid is ignored",
+			header:      withID(),
+			body:        `{"subscription":{"type":"channel.raid","condition":{"from_broadcaster_user_id":"1337","to_broadcaster_user_id":""}},"event":{"from_broadcaster_user_id":"1337","to_broadcaster_user_id":"1234","viewers":10}}`,
+			unsupported: true,
+		},
+		{
+			name:   "raid with no to/from broadcaster",
+			header: withID(),
+			body:   `{"subscription":{"type":"channel.raid","condition":{}},"event":{"viewers":10}}`,
+		},
+		{
+			// broadcaster_user_id is not accepted in place of
+			// to_broadcaster_user_id for raids.
+			name:   "raid keyed on broadcaster_user_id",
+			header: withID(),
+			body:   `{"subscription":{"type":"channel.raid","condition":{"broadcaster_user_id":"1337"}},"event":{"viewers":10}}`,
+		},
+		{
+			// ...and to_broadcaster_user_id does not stand in for
+			// broadcaster_user_id on any other type.
+			name:   "follow keyed on to_broadcaster_user_id",
+			header: withID(),
+			body:   `{"subscription":{"type":"channel.follow","condition":{"to_broadcaster_user_id":"1337"}},"event":{"user_id":"1"}}`,
+		},
+		{
+			name:   "raid missing message id",
+			header: http.Header{},
+			body:   `{"subscription":{"type":"channel.raid","condition":{"to_broadcaster_user_id":"1337"}},"event":{"viewers":10}}`,
+		},
+		{
+			name:   "follow missing broadcaster",
+			header: withID(),
+			body:   `{"subscription":{"type":"channel.follow","condition":{"moderator_user_id":"1337"}},"event":{"user_id":"1"}}`,
+		},
+		{
+			name:   "subscribe missing message id",
+			header: http.Header{},
+			body:   `{"subscription":{"type":"channel.subscribe","condition":{"broadcaster_user_id":"1337"}},"event":{"user_id":"1"}}`,
+		},
+		{
+			name:   "sub gift missing broadcaster",
+			header: withID(),
+			body:   `{"subscription":{"type":"channel.subscription.gift","condition":{}},"event":{"total":1}}`,
+		},
+		{
+			name:   "resub missing broadcaster",
+			header: withID(),
+			body:   `{"subscription":{"type":"channel.subscription.message","condition":{}},"event":{"cumulative_months":2}}`,
+		},
+		{
+			name:   "resub with malformed event",
+			header: withID(),
+			body:   `{"subscription":{"type":"channel.subscription.message","condition":{"broadcaster_user_id":"1337"}},"event":{"message":"not an object"}}`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseNotification(tc.header, []byte(tc.body))
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			if got := errors.Is(err, ErrUnsupportedType); got != tc.unsupported {
+				t.Fatalf("errors.Is(err, ErrUnsupportedType) = %v, want %v (err = %v)", got, tc.unsupported, err)
+			}
+		})
+	}
+
+	if !errors.Is(ErrOutgoingRaid, ErrUnsupportedType) {
+		t.Fatal("ErrOutgoingRaid must wrap ErrUnsupportedType so the handler acknowledges it")
+	}
 }
 
 func TestChallenge(t *testing.T) {

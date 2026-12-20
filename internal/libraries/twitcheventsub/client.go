@@ -31,6 +31,11 @@ type TwitchEventSubClient interface {
 	SubscribeChannelCheer(ctx context.Context, broadcasterUserID string) (SubscribeResult, error)
 	SubscribeChannelPointsRedemptionAdd(ctx context.Context, broadcasterUserID string) (SubscribeResult, error)
 	SubscribeCustomPowerUpRedemptionAdd(ctx context.Context, broadcasterUserID string) (SubscribeResult, error)
+	SubscribeChannelFollow(ctx context.Context, broadcasterUserID string) (SubscribeResult, error)
+	SubscribeChannelSubscribe(ctx context.Context, broadcasterUserID string) (SubscribeResult, error)
+	SubscribeChannelSubscriptionGift(ctx context.Context, broadcasterUserID string) (SubscribeResult, error)
+	SubscribeChannelSubscriptionMessage(ctx context.Context, broadcasterUserID string) (SubscribeResult, error)
+	SubscribeChannelRaidIncoming(ctx context.Context, toBroadcasterUserID string) (SubscribeResult, error)
 	ListEventSubSubscriptions(ctx context.Context) ([]EventSubSubscription, error)
 	DeleteEventSubSubscription(ctx context.Context, id string) error
 	doAppGet(ctx context.Context, reqURL string) ([]byte, int, error)
@@ -284,6 +289,93 @@ func (c *clientImpl) SubscribeChannelPointsRedemptionAdd(ctx context.Context, br
 	payload.Type = "channel.channel_points_custom_reward_redemption.add"
 	payload.Version = "1"
 	payload.Condition.BroadcasterUserID = broadcasterUserID
+	payload.Transport.Method = "webhook"
+	payload.Transport.Callback = c.cfg.CallbackURL
+	payload.Transport.Secret = c.cfg.EventSubSecret
+
+	return c.attemptNewSubscription(ctx, payload)
+}
+
+// subscribeBroadcasterType creates a webhook subscription of subType/version
+// whose condition is just broadcaster_user_id. Shared by the overlay relay's
+// channel.subscribe, channel.subscription.gift and channel.subscription.message.
+func (c *clientImpl) subscribeBroadcasterType(ctx context.Context, subType, version, broadcasterUserID string) (SubscribeResult, error) {
+	if broadcasterUserID == "" {
+		return SubscribeResult{}, errors.New("broadcaster user id is required")
+	}
+
+	var payload subscriptionPayload
+	payload.Type = subType
+	payload.Version = version
+	payload.Condition.BroadcasterUserID = broadcasterUserID
+	payload.Transport.Method = "webhook"
+	payload.Transport.Callback = c.cfg.CallbackURL
+	payload.Transport.Secret = c.cfg.EventSubSecret
+
+	return c.attemptNewSubscription(ctx, payload)
+}
+
+// SubscribeChannelFollow creates a channel.follow v2 webhook subscription for
+// the broadcaster, with the broadcaster as moderator_user_id. Used by the
+// overlay relay; the type string mirrors overlayrelay.SubTypeFollow. Requires
+// the broadcaster's moderator:read:followers grant.
+// https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/#channelfollow
+func (c *clientImpl) SubscribeChannelFollow(ctx context.Context, broadcasterUserID string) (SubscribeResult, error) {
+	if broadcasterUserID == "" {
+		return SubscribeResult{}, errors.New("broadcaster user id is required")
+	}
+
+	var payload subscriptionPayload
+	payload.Type = "channel.follow"
+	payload.Version = "2"
+	payload.Condition.BroadcasterUserID = broadcasterUserID
+	payload.Condition.ModeratorUserID = broadcasterUserID
+	payload.Transport.Method = "webhook"
+	payload.Transport.Callback = c.cfg.CallbackURL
+	payload.Transport.Secret = c.cfg.EventSubSecret
+
+	return c.attemptNewSubscription(ctx, payload)
+}
+
+// SubscribeChannelSubscribe creates a channel.subscribe webhook subscription
+// for the broadcaster. Used by the overlay relay; the type string mirrors
+// overlayrelay.SubTypeSubscribe. Requires channel:read:subscriptions.
+// https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/#channelsubscribe
+func (c *clientImpl) SubscribeChannelSubscribe(ctx context.Context, broadcasterUserID string) (SubscribeResult, error) {
+	return c.subscribeBroadcasterType(ctx, "channel.subscribe", "1", broadcasterUserID)
+}
+
+// SubscribeChannelSubscriptionGift creates a channel.subscription.gift webhook
+// subscription for the broadcaster. Used by the overlay relay; the type string
+// mirrors overlayrelay.SubTypeSubGift. Requires channel:read:subscriptions.
+// https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/#channelsubscriptiongift
+func (c *clientImpl) SubscribeChannelSubscriptionGift(ctx context.Context, broadcasterUserID string) (SubscribeResult, error) {
+	return c.subscribeBroadcasterType(ctx, "channel.subscription.gift", "1", broadcasterUserID)
+}
+
+// SubscribeChannelSubscriptionMessage creates a channel.subscription.message
+// (resub message) webhook subscription for the broadcaster. Used by the overlay
+// relay; the type string mirrors overlayrelay.SubTypeResub. Requires
+// channel:read:subscriptions.
+// https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/#channelsubscriptionmessage
+func (c *clientImpl) SubscribeChannelSubscriptionMessage(ctx context.Context, broadcasterUserID string) (SubscribeResult, error) {
+	return c.subscribeBroadcasterType(ctx, "channel.subscription.message", "1", broadcasterUserID)
+}
+
+// SubscribeChannelRaidIncoming creates a channel.raid webhook subscription for
+// raids INTO the broadcaster's channel: the condition is to_broadcaster_user_id
+// only and has no broadcaster_user_id. Used by the overlay relay; the type
+// string mirrors overlayrelay.SubTypeRaid. Needs no scope.
+// https://dev.twitch.tv/docs/eventsub/eventsub-subscription-types/#channelraid
+func (c *clientImpl) SubscribeChannelRaidIncoming(ctx context.Context, toBroadcasterUserID string) (SubscribeResult, error) {
+	if toBroadcasterUserID == "" {
+		return SubscribeResult{}, errors.New("to broadcaster user id is required")
+	}
+
+	var payload subscriptionPayload
+	payload.Type = "channel.raid"
+	payload.Version = "1"
+	payload.Condition.ToBroadcasterUserID = toBroadcasterUserID
 	payload.Transport.Method = "webhook"
 	payload.Transport.Callback = c.cfg.CallbackURL
 	payload.Transport.Secret = c.cfg.EventSubSecret
