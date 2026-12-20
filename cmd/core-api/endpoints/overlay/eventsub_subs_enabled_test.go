@@ -347,17 +347,17 @@ func TestConnectReadyFrameEnabledSubscriptionTypes(t *testing.T) {
 		enabled *overlayrelay.EnabledSubscriptions
 		want    string
 	}{
-		"confirmed":          {&fakeConnectRelay{twitchID: "111"}, enabled, `{"type":"ready","enabled_subscription_types":["channel.channel_points_custom_reward_redemption.add","channel.raid"]}`},
-		"never reconciled":   {&fakeConnectRelay{twitchID: "999"}, enabled, `{"type":"ready"}`},
+		"confirmed":          {&fakeConnectRelay{twitchID: "111"}, enabled, `{"type":"ready","broadcaster_user_id":"111","enabled_subscription_types":["channel.channel_points_custom_reward_redemption.add","channel.raid"]}`},
+		"never reconciled":   {&fakeConnectRelay{twitchID: "999"}, enabled, `{"type":"ready","broadcaster_user_id":"999"}`},
 		"no twitch id":       {&fakeConnectRelay{}, enabled, `{"type":"ready"}`},
 		"lookup failure":     {&fakeConnectRelay{twitchID: "111", twitchErr: errors.New("db down")}, enabled, `{"type":"ready"}`},
-		"tracking not wired": {&fakeConnectRelay{twitchID: "111"}, nil, `{"type":"ready"}`},
+		"tracking not wired": {&fakeConnectRelay{twitchID: "111"}, nil, `{"type":"ready","broadcaster_user_id":"111"}`},
 		"cleared after claim": {&fakeConnectRelay{twitchID: "222"}, func() *overlayrelay.EnabledSubscriptions {
 			e := overlayrelay.NewEnabledSubscriptions()
 			e.Set("222", overlayrelay.SubTypeFollow, true)
 			e.Set("222", overlayrelay.SubTypeFollow, false)
 			return e
-		}(), `{"type":"ready","enabled_subscription_types":[]}`},
+		}(), `{"type":"ready","broadcaster_user_id":"222","enabled_subscription_types":[]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn, ctx := dialConnectEnabled(t, tc.relay, tc.enabled, 0)

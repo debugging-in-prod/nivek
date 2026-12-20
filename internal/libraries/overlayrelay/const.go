@@ -395,8 +395,17 @@ type ClientFrame struct {
 // MsgSubscriptions frame always carries it. Either way an overlay must treat
 // a type that is not listed as "not delivered by nivek". Overlays that
 // predate it ignore the unknown field.
+//
+// BroadcasterUserID and BroadcasterUserLogin are set only on MsgReady frames:
+// the Twitch identity of the broadcaster the device token belongs to (see
+// BroadcasterIdentity), so the overlay can fill its broadcaster id and channel
+// settings from nivek. Each is left out when unknown (no Twitch id or login
+// on the account, or the lookup failed). Overlays that predate them ignore the
+// unknown fields.
 type ServerFrame struct {
 	Type                     string    `json:"type"`
+	BroadcasterUserID        string    `json:"broadcaster_user_id,omitempty"`
+	BroadcasterUserLogin     string    `json:"broadcaster_user_login,omitempty"`
 	Event                    *Event    `json:"event,omitempty"`
 	EnabledSubscriptionTypes *[]string `json:"enabled_subscription_types,omitempty"`
 }
@@ -408,11 +417,25 @@ func SubscriptionsFrame(types []string) ServerFrame {
 	return ServerFrame{Type: MsgSubscriptions, EnabledSubscriptionTypes: subscriptionTypes(types)}
 }
 
-// ReadyFrame builds the MsgReady frame. EnabledSubscriptionTypes carries types (a
-// sorted copy, [] when empty) when known is true and is left out otherwise,
+// BroadcasterIdentity is the Twitch identity of the broadcaster behind a
+// device token, as the ready frame reports it. UserID is the Twitch user id
+// and UserLogin the lowercase login (the channel name). Either is "" when the
+// account has none.
+type BroadcasterIdentity struct {
+	UserID    string
+	UserLogin string
+}
+
+// ReadyFrame builds the MsgReady frame. It carries the broadcaster's Twitch
+// id and login (each omitted when ""). EnabledSubscriptionTypes carries types
+// (a sorted copy, [] when empty) when known is true and is left out otherwise,
 // as EnabledSubscriptions.Known reports them.
-func ReadyFrame(types []string, known bool) ServerFrame {
-	frame := ServerFrame{Type: MsgReady}
+func ReadyFrame(broadcaster BroadcasterIdentity, types []string, known bool) ServerFrame {
+	frame := ServerFrame{
+		Type:                 MsgReady,
+		BroadcasterUserID:    broadcaster.UserID,
+		BroadcasterUserLogin: broadcaster.UserLogin,
+	}
 	if known {
 		frame.EnabledSubscriptionTypes = subscriptionTypes(types)
 	}

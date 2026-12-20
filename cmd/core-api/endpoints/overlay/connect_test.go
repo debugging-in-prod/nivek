@@ -24,17 +24,21 @@ type fakeConnectRelay struct {
 	goalErr  error
 	goalUser int
 	goalNow  time.Time
-	// twitchID and twitchErr answer BroadcasterTwitchID.
-	twitchID  string
-	twitchErr error
+	// twitchID, twitchLogin and twitchErr answer BroadcasterIdentity.
+	twitchID    string
+	twitchLogin string
+	twitchErr   error
 	// onReplay, when set, runs once inside the first EventsAfter call, so a
 	// test can push to the outbox while replay is in progress.
 	onReplay     func()
 	onReplayOnce sync.Once
 }
 
-func (f *fakeConnectRelay) BroadcasterTwitchID(int) (string, error) {
-	return f.twitchID, f.twitchErr
+func (f *fakeConnectRelay) BroadcasterIdentity(int) (overlayrelay.BroadcasterIdentity, error) {
+	if f.twitchErr != nil {
+		return overlayrelay.BroadcasterIdentity{}, f.twitchErr
+	}
+	return overlayrelay.BroadcasterIdentity{UserID: f.twitchID, UserLogin: f.twitchLogin}, nil
 }
 
 func (f *fakeConnectRelay) AuthenticateDevice(token string) (*overlayrelay.Device, error) {

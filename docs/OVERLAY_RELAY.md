@@ -66,6 +66,8 @@ Overlay opens the socket and sends its cursor:
 ```
 
 The relay replays everything after `since`, then sends a `ready` frame (see
+[Broadcaster identity](#broadcaster-identity) for its `broadcaster_user_id` and
+`broadcaster_user_login` fields and
 [Enabled subscription types](#enabled-subscription-types) for its `enabled_subscription_types`
 field), then streams live:
 
@@ -78,6 +80,32 @@ The overlay persists `seq` as it processes each event and sends that value as
 `since` on the next connect. It should also keep the set of executed `id`s:
 **bits are not refundable, so acting on one twice is the failure that cannot be
 undone.** Deduplication happens at ingest too, but the overlay is the last line.
+
+### Broadcaster identity
+
+The `ready` frame names the broadcaster the device token belongs to, so the
+overlay can fill its broadcaster id and channel settings from nivek instead of
+asking the streamer:
+
+```json
+{"type":"ready","broadcaster_user_id":"443367221","broadcaster_user_login":"streamer",
+ "enabled_subscription_types":["channel.cheer","channel.raid"]}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `broadcaster_user_id` | string | The broadcaster's Twitch user id. |
+| `broadcaster_user_login` | string | The broadcaster's Twitch login, lowercase (the channel name). |
+
+- Both come from the device token's own account (`nivek.users.twitch_id` and
+  `twitch_login`), looked up on every connect, so they always match the token.
+- Each field is left out when the account has no value for it. Both are left
+  out when the lookup fails (logged); the connection carries on, and the frame
+  is then the plain `{"type":"ready"}`.
+- Only `ready` carries them. `event`, `subscriptions` and `pong` frames are
+  unchanged.
+- Older overlays ignore the unknown fields. No existing field changed.
+- Implementation: `overlayrelay.ReadyFrame` and `Service.BroadcasterIdentity`.
 
 ### Event kinds
 
@@ -165,6 +193,18 @@ toward a Bits goal.
   every one of them, so it should throttle or collapse follow alerts itself.
 - Overlays that predate these kinds log them as unknown and still advance
   their cursor, so adding them changes nothing for existing clients.
+
+**Deduplication.** For every EventSub kind (`cheer`, `redemption`,
+`power_up`, and the five above) the event `id` is the
+`Twitch-Eventsub-Message-Id` of the delivery. Twitch keeps it across retries,
+so a retry is stored and pushed once, and each real notification gets its own
+id, so repeats with identical content (two gifted subs to one viewer, one
+raider raiding twice) are all delivered. Twitch assigns message ids per
+subscription, so a notification the overlay also receives over its own Twitch
+connection arrives there under a different message id. Dedupe across the two
+sources on the payload instead: `redemption_id` for `redemption` is Twitch's
+own event id; `follow` has `followed_at`; the other kinds have no Twitch event
+id, so match on their fields within a short time window.
 
 ### `slots`
 
