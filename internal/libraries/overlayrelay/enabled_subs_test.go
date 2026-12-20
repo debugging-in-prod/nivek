@@ -208,7 +208,7 @@ func TestReadyFrameJSON(t *testing.T) {
 		// overlays already parse.
 		"unknown": {[]string{SubTypeRaid}, false, `{"type":"ready"}`},
 	} {
-		raw, err := json.Marshal(ReadyFrame(tc.types, tc.known))
+		raw, err := json.Marshal(ReadyFrame(BroadcasterIdentity{}, tc.types, tc.known))
 		if err != nil {
 			t.Fatal(err)
 		}

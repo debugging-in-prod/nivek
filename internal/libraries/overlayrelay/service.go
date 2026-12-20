@@ -81,10 +81,11 @@ type Service interface {
 	// points; core-api adds those from the slots settings.)
 	BroadcastersWithActiveDevices() ([]string, error)
 
-	// BroadcasterTwitchID returns the Twitch id of a local user, "" when the
-	// user has none. The connect endpoint uses it to look up the overlay
+	// BroadcasterIdentity returns the Twitch id and lowercase login of a
+	// local user, each "" when the user has none. The connect endpoint sends
+	// them in the ready frame and uses the id to look up the overlay
 	// subscription types confirmed for the broadcaster (EnabledSubscriptions).
-	BroadcasterTwitchID(userID int) (string, error)
+	BroadcasterIdentity(userID int) (BroadcasterIdentity, error)
 }
 
 type service struct {
@@ -271,15 +272,26 @@ func (s *service) BroadcastersWithActiveDevices() ([]string, error) {
 	return ids, nil
 }
 
-func (s *service) BroadcasterTwitchID(userID int) (string, error) {
+func (s *service) BroadcasterIdentity(userID int) (BroadcasterIdentity, error) {
 	u, err := s.users.GetUserById(userID)
 	if err != nil {
-		return "", fmt.Errorf("broadcaster twitch id for user %d: %w", userID, err)
+		return BroadcasterIdentity{}, fmt.Errorf("broadcaster identity for user %d: %w", userID, err)
 	}
-	if u.TwitchID == nil {
-		return "", nil
+	return broadcasterIdentityOf(u.TwitchID, u.TwitchLogin), nil
+}
+
+// broadcasterIdentityOf normalises a user row's Twitch id and login: trimmed,
+// the login lowercased (Twitch logins are lowercase; this is the channel
+// name), and "" for a NULL column.
+func broadcasterIdentityOf(twitchID, twitchLogin *string) BroadcasterIdentity {
+	var b BroadcasterIdentity
+	if twitchID != nil {
+		b.UserID = strings.TrimSpace(*twitchID)
 	}
-	return strings.TrimSpace(*u.TwitchID), nil
+	if twitchLogin != nil {
+		b.UserLogin = strings.ToLower(strings.TrimSpace(*twitchLogin))
+	}
+	return b
 }
 
 // EventsAfter returns the backlog an overlay missed, oldest first.

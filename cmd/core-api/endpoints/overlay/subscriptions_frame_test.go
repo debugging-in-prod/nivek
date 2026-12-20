@@ -133,7 +133,7 @@ func TestVerificationPushesSubscriptionsFrame(t *testing.T) {
 	t.Parallel()
 	enabled := overlayrelay.NewEnabledSubscriptions()
 	conn, ctx, _, ready := wiredOverlay(t, "111", enabled)
-	if ready != `{"type":"ready"}` {
+	if ready != `{"type":"ready","broadcaster_user_id":"111"}` {
 		t.Fatalf("ready = %s", ready)
 	}
 
@@ -159,7 +159,7 @@ func TestRevocationPushesSubscriptionsFrame(t *testing.T) {
 	enabled.Set("443367221", overlayrelay.SubTypeFollow, true)
 	enabled.Set("443367221", overlayrelay.SubTypeRaid, true)
 	conn, ctx, _, ready := wiredOverlay(t, "443367221", enabled)
-	if want := `{"type":"ready","enabled_subscription_types":["channel.follow","channel.raid"]}`; ready != want {
+	if want := `{"type":"ready","broadcaster_user_id":"443367221","enabled_subscription_types":["channel.follow","channel.raid"]}`; ready != want {
 		t.Fatalf("ready = %s", ready)
 	}
 
@@ -189,7 +189,7 @@ func TestReconcileAfterConnectPushesSubscriptionsFrame(t *testing.T) {
 	t.Parallel()
 	enabled := overlayrelay.NewEnabledSubscriptions()
 	conn, ctx, _, ready := wiredOverlay(t, "111", enabled)
-	if ready != `{"type":"ready"}` {
+	if ready != `{"type":"ready","broadcaster_user_id":"111"}` {
 		t.Fatalf("ready = %s", ready)
 	}
 
@@ -278,7 +278,7 @@ func TestSubscriptionsFrameDuringReplayFollowsReady(t *testing.T) {
 	if first.Type != overlayrelay.MsgEvent || first.Event == nil || first.Event.Seq != 1 {
 		t.Fatalf("first frame = %+v", first)
 	}
-	if got, want := readRaw(t, ctx, conn), `{"type":"ready","enabled_subscription_types":["channel.cheer"]}`; got != want {
+	if got, want := readRaw(t, ctx, conn), `{"type":"ready","broadcaster_user_id":"111","enabled_subscription_types":["channel.cheer"]}`; got != want {
 		t.Fatalf("ready = %s\nwant    %s", got, want)
 	}
 	if got := readRaw(t, ctx, conn); got != subsFrameCheer {
