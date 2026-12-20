@@ -65,6 +65,10 @@ func TestSanitize(t *testing.T) {
 		{"multiline rsa private key crlf", "key:\r\n-----BEGIN RSA PRIVATE KEY-----\r\nMIIEbody1\r\nbody2\r\n-----END RSA PRIVATE KEY-----\r\nok", "key:\r\n[REDACTED]\r\nok"},
 		{"private key escaped newlines", `{"private_key": "-----BEGIN PRIVATE KEY-----\nMIIEbody\n-----END PRIVATE KEY-----\n", "n": 1}`, `{"private_key": "[REDACTED]", "n": 1}`},
 		{"unterminated private key", "cfg private_key=\"-----BEGIN PRIVATE KEY-----\nMIIEbody1\nbody2", "cfg private_key=\"[REDACTED]"},
+		{"pgp private key block", "key:\n-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\nlQOYBF0body1\nbody2\n=AbCd\n-----END PGP PRIVATE KEY BLOCK-----\nok", "key:\n[REDACTED]\nok"},
+		{"pgp private key block crlf", "-----BEGIN PGP PRIVATE KEY BLOCK-----\r\n\r\nlQOYBF0body1\r\n-----END PGP PRIVATE KEY BLOCK-----\r\nok", "[REDACTED]\r\nok"},
+		{"unterminated pgp private key block", "cfg -----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF0body1\nbody2", "cfg [REDACTED]"},
+		{"pgp public key block untouched", "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQENBF0\n-----END PGP PUBLIC KEY BLOCK-----", "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQENBF0\n-----END PGP PUBLIC KEY BLOCK-----"},
 		{"public key untouched", "-----BEGIN PUBLIC KEY-----\nMFkwEw\n-----END PUBLIC KEY-----", "-----BEGIN PUBLIC KEY-----\nMFkwEw\n-----END PUBLIC KEY-----"},
 		{"lone opening quote untouched", `password="`, `password="`},
 		{"unterminated quote non-secret key", `note="hello world`, `note="hello world`},
@@ -115,7 +119,9 @@ func TestSanitizeRedactsPrivateKeyBody(t *testing.T) {
 	body := []string{"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "BKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj", "MzEfYyjiWA4R4/M2bS1GB4t7NXp98C3S"}
 	terminated := "private_key=\"-----BEGIN PRIVATE KEY-----\n" + strings.Join(body, "\n") + "\n-----END PRIVATE KEY-----\"\nafter"
 	unterminated := "private_key=\"-----BEGIN ENCRYPTED PRIVATE KEY-----\n" + strings.Join(body, "\n")
-	for name, in := range map[string]string{"terminated": terminated, "unterminated": unterminated} {
+	pgp := "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n" + strings.Join(body, "\n") + "\n=AbCd\n-----END PGP PRIVATE KEY BLOCK-----\nafter"
+	pgpUnterminated := "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n" + strings.Join(body, "\n")
+	for name, in := range map[string]string{"terminated": terminated, "unterminated": unterminated, "pgp": pgp, "pgp unterminated": pgpUnterminated} {
 		out := Sanitize(in)
 		for _, line := range body {
 			if strings.Contains(out, line) {

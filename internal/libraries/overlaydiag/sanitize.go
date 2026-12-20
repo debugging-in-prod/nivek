@@ -26,11 +26,13 @@ var redactions = []struct {
 	re   *regexp.Regexp
 	repl string
 }{
-	// PEM private key blocks, which span several lines: redact from BEGIN
-	// through END so no body line stays visible. A BEGIN with no END
-	// (truncated text) is redacted to the end of the text.
-	{regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`), Redacted},
-	{regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*`), Redacted},
+	// PEM private key blocks (-----BEGIN [RSA |EC |ENCRYPTED |...]PRIVATE
+	// KEY-----) and PGP private key blocks (-----BEGIN PGP PRIVATE KEY
+	// BLOCK-----), which span several lines: redact from BEGIN through END so
+	// no body line stays visible. A BEGIN with no END (truncated text) is
+	// redacted to the end of the text.
+	{regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`), Redacted},
+	{regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*`), Redacted},
 	// Overlay device tokens (overlayrelay.TokenPrefix + base64url).
 	{regexp.MustCompile(`rsov_[A-Za-z0-9_\-]+`), "rsov_" + Redacted},
 	// Bare Twitch stream keys.

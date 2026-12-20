@@ -115,6 +115,20 @@ gets 401 even when it is also too large.
   value is redacted up to its closing quote, spaces included; an unquoted
   `Cookie`/`Set-Cookie` value is redacted to the end of the line; any other
   unquoted value stops at whitespace, a quote, `&`, `,`, `;` or `}`.
+  - **Unterminated quoted values.** A secret key whose value opens a quote
+    but has no closing quote before the end of the line (truncated or
+    malformed text) is redacted from the quote to the end of the line, so a
+    value with spaces is never left partly visible. A line ends at `\n`,
+    `\r\n`, a lone `\r`, or the end of the text, and the line break is kept.
+    If such a value runs into another secret key that opens the same kind of
+    quote on that line (`password="a b token="c"`), the rest of the line is
+    redacted too, so the later value can't be mistaken for a closing quote.
+  - **Private key blocks.** PEM private keys (`-----BEGIN PRIVATE KEY-----`,
+    `-----BEGIN RSA PRIVATE KEY-----`, `EC`, `ENCRYPTED`, `OPENSSH`, …) and
+    PGP private keys (`-----BEGIN PGP PRIVATE KEY BLOCK-----`) are redacted
+    from the `BEGIN` line through the matching `END` line, across lines, so
+    no body line is stored. A `BEGIN` line with no `END` (truncated text) is
+    redacted to the end of the text. Public key blocks are left alone.
   It also drops NUL bytes and replaces invalid UTF-8. The overlay must still
   sanitize first: the server cannot recognise channel names or usernames.
 - **What is stored** (`nivek.overlay_diagnostic`): the redacted log text, the

@@ -29,9 +29,12 @@
 //	CORE_API_URL
 //	BOT_API_HMAC_KEY
 //
-// Optional:
+// Optional (the expected bot callback, which -prune-orphans and -fix-callback
+// compare against):
 //
-//	TWITCH_EVENTSUB_CALLBACK (default https://peanutbudderbot.com/eventsub)
+//	TWITCH_EVENTSUB_CALLBACK_URL  the name core-api reads; wins when both are set
+//	TWITCH_EVENTSUB_CALLBACK      older name, still accepted
+//	(default https://peanutbudderbot.com/eventsub)
 package main
 
 import (
@@ -43,6 +46,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -74,7 +78,11 @@ func main() {
 	clientID := mustEnv("TWITCH_CLIENT_ID")
 	clientSecret := mustEnv("TWITCH_CLIENT_SECRET")
 	eventSubSecret := mustEnv("TWITCH_EVENTSUB_SECRET")
-	callback := envOr("TWITCH_EVENTSUB_CALLBACK", fmt.Sprintf("https://peanutbudderbot.com%s", api.TwitchWebhookSubscriptionRequest))
+	callback, callbackSource, callbackConflict := callbackFromEnv(os.Getenv)
+	if callbackConflict != "" {
+		log.Printf("WARNING: %s", callbackConflict)
+	}
+	log.Printf("expected bot callback %s (from %s)", callback, callbackSource)
 
 	ctx := context.Background()
 
@@ -422,6 +430,42 @@ func loadOptedInUsers() ([]user.User, error) {
 		log.Fatal("No opted-in users with a twitch_id returned by core-api")
 	}
 	return out, nil
+}
+
+const (
+	// callbackEnv is the bot callback env var core-api reads when it creates
+	// a new user's subscriptions (coreconfig TWITCH_EVENTSUB_CALLBACK_URL).
+	callbackEnv = "TWITCH_EVENTSUB_CALLBACK_URL"
+	// legacyCallbackEnv is the name this tool (and eventsub-backfill) read
+	// before; still accepted so an existing environment keeps working.
+	legacyCallbackEnv = "TWITCH_EVENTSUB_CALLBACK"
+)
+
+// defaultCallback is the bot callback used when neither env var is set.
+var defaultCallback = fmt.Sprintf("https://peanutbudderbot.com%s", api.TwitchWebhookSubscriptionRequest)
+
+// callbackFromEnv returns the expected bot callback and where it came from.
+// It reads the same TWITCH_EVENTSUB_CALLBACK_URL core-api reads, so pruning
+// and -fix-callback compare against the callback core-api subscribes with;
+// TWITCH_EVENTSUB_CALLBACK is the fallback, then the default. When both are
+// set, TWITCH_EVENTSUB_CALLBACK_URL wins (core-api ignores the other), and
+// conflict describes the mismatch if they differ. Blank values count as
+// unset.
+func callbackFromEnv(getenv func(string) string) (callback, source, conflict string) {
+	current := strings.TrimSpace(getenv(callbackEnv))
+	legacy := strings.TrimSpace(getenv(legacyCallbackEnv))
+	switch {
+	case current != "":
+		if legacy != "" && legacy != current {
+			conflict = fmt.Sprintf("%s=%s and %s=%s differ; using %s, the one core-api reads",
+				callbackEnv, current, legacyCallbackEnv, legacy, callbackEnv)
+		}
+		return current, callbackEnv, conflict
+	case legacy != "":
+		return legacy, legacyCallbackEnv, ""
+	default:
+		return defaultCallback, "default", ""
+	}
 }
 
 func mustEnv(key string) string {
