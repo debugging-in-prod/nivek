@@ -32,6 +32,41 @@ type fakeEventSubClient struct {
 	created   []string // "type|broadcaster"
 	deleted   []string // subscription ids
 	subResult twitcheventsub.SubscribeResult
+	// typeResults and typeErrs override subResult per subscription type, to
+	// simulate one type failing (403, 409, 5xx, transport error).
+	typeResults map[string]twitcheventsub.SubscribeResult
+	typeErrs    map[string]error
+}
+
+func (f *fakeEventSubClient) record(subType, id string) (twitcheventsub.SubscribeResult, error) {
+	f.created = append(f.created, subType+"|"+id)
+	if err := f.typeErrs[subType]; err != nil {
+		return twitcheventsub.SubscribeResult{}, err
+	}
+	if res, ok := f.typeResults[subType]; ok {
+		return res, nil
+	}
+	return f.subResult, nil
+}
+
+func (f *fakeEventSubClient) SubscribeChannelFollow(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.record(overlayrelay.SubTypeFollow, id)
+}
+
+func (f *fakeEventSubClient) SubscribeChannelSubscribe(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.record(overlayrelay.SubTypeSubscribe, id)
+}
+
+func (f *fakeEventSubClient) SubscribeChannelSubscriptionGift(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.record(overlayrelay.SubTypeSubGift, id)
+}
+
+func (f *fakeEventSubClient) SubscribeChannelSubscriptionMessage(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.record(overlayrelay.SubTypeResub, id)
+}
+
+func (f *fakeEventSubClient) SubscribeChannelRaidIncoming(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
+	return f.record(overlayrelay.SubTypeRaid, id)
 }
 
 func (f *fakeEventSubClient) ListEventSubSubscriptions(context.Context) ([]twitcheventsub.EventSubSubscription, error) {
@@ -44,26 +79,30 @@ func (f *fakeEventSubClient) DeleteEventSubSubscription(_ context.Context, id st
 }
 
 func (f *fakeEventSubClient) SubscribeChannelCheer(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
-	f.created = append(f.created, overlayrelay.SubTypeCheer+"|"+id)
-	return f.subResult, nil
+	return f.record(overlayrelay.SubTypeCheer, id)
 }
 
 func (f *fakeEventSubClient) SubscribeChannelPointsRedemptionAdd(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
-	f.created = append(f.created, overlayrelay.SubTypeRedemption+"|"+id)
-	return f.subResult, nil
+	return f.record(overlayrelay.SubTypeRedemption, id)
 }
 
 func (f *fakeEventSubClient) SubscribeCustomPowerUpRedemptionAdd(_ context.Context, id string) (twitcheventsub.SubscribeResult, error) {
-	f.created = append(f.created, overlayrelay.SubTypePowerUp+"|"+id)
-	return f.subResult, nil
+	return f.record(overlayrelay.SubTypePowerUp, id)
 }
 
+// sub builds a subscription as Twitch lists it. An incoming channel.raid
+// subscription carries the broadcaster as to_broadcaster_user_id and has no
+// broadcaster_user_id, exactly as the relay creates it.
 func sub(id, subType, broadcaster, callback, status string) twitcheventsub.EventSubSubscription {
 	var s twitcheventsub.EventSubSubscription
 	s.ID = id
 	s.Type = subType
 	s.Status = status
-	s.Condition.BroadcasterUserID = broadcaster
+	if subType == overlayrelay.SubTypeRaid {
+		s.Condition.ToBroadcasterUserID = broadcaster
+	} else {
+		s.Condition.BroadcasterUserID = broadcaster
+	}
 	s.Transport.Method = "webhook"
 	s.Transport.Callback = callback
 	return s
@@ -113,18 +152,132 @@ func TestReconcileCreatesMissing(t *testing.T) {
 	f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
 	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
 
-	sort.Strings(f.created)
-	want := []string{
-		overlayrelay.SubTypeCheer + "|111",
-		overlayrelay.SubTypeRedemption + "|111",
-		overlayrelay.SubTypePowerUp + "|111",
-	}
-	sort.Strings(want)
-	if len(f.created) != len(want) || f.created[0] != want[0] || f.created[1] != want[1] || f.created[2] != want[2] {
-		t.Fatalf("created = %v, want all overlay types for 111", f.created)
+	if got, want := sorted(f.created), sorted(allTypesFor("111")); got != want {
+		t.Fatalf("created = %s, want all overlay types for 111: %s", got, want)
 	}
 	if len(f.deleted) != 0 {
 		t.Fatalf("nothing should be deleted, got %v", f.deleted)
+	}
+}
+
+// allTypesFor returns "type|id" for every overlay subscription type.
+func allTypesFor(id string) []string {
+	out := make([]string, 0, len(overlaySubTypes))
+	for _, subType := range overlaySubTypes {
+		out = append(out, subType+"|"+id)
+	}
+	return out
+}
+
+// enabledAllTypes returns an enabled overlay subscription of every type for
+// broadcaster, with ids "<type>-<broadcaster>".
+func enabledAllTypes(broadcaster string) []twitcheventsub.EventSubSubscription {
+	out := make([]twitcheventsub.EventSubSubscription, 0, len(overlaySubTypes))
+	for _, subType := range overlaySubTypes {
+		out = append(out, sub(subType+"-"+broadcaster, subType, broadcaster, overlayCB, twitcheventsub.StatusEnabled))
+	}
+	return out
+}
+
+func TestOverlaySubTypesIncludeAudienceEvents(t *testing.T) {
+	t.Parallel()
+	want := []string{
+		"channel.cheer",
+		"channel.channel_points_custom_reward_redemption.add",
+		"channel.custom_power_up_redemption.add",
+		"channel.follow",
+		"channel.subscribe",
+		"channel.subscription.gift",
+		"channel.subscription.message",
+		"channel.raid",
+	}
+	if got := fmt.Sprint(overlaySubTypes); got != fmt.Sprint(want) {
+		t.Fatalf("overlaySubTypes = %s, want %s", got, fmt.Sprint(want))
+	}
+}
+
+// An incoming raid subscription is matched to its broadcaster through
+// to_broadcaster_user_id: it counts as ours, as enabled for that broadcaster
+// (not recreated) and is never pruned as if it had no broadcaster.
+func TestReconcileRaidSubscriptionKeyedOnToBroadcaster(t *testing.T) {
+	t.Parallel()
+	raid := sub("raid111", overlayrelay.SubTypeRaid, "111", overlayCB, twitcheventsub.StatusEnabled)
+	if raid.Condition.BroadcasterUserID != "" || raid.OwnerUserID() != "111" {
+		t.Fatalf("raid sub fixture: %+v", raid.Condition)
+	}
+	if !isOverlaySub(raid, overlayCB) {
+		t.Fatal("incoming raid on the overlay callback should match")
+	}
+	f := &fakeEventSubClient{
+		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
+		existing:  enabledAllTypes("111"),
+	}
+	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
+	if len(f.created) != 0 || len(f.deleted) != 0 {
+		t.Fatalf("created = %v deleted = %v, want nothing", f.created, f.deleted)
+	}
+
+	// Without a device the raid subscription is pruned like the others.
+	f = &fakeEventSubClient{existing: []twitcheventsub.EventSubSubscription{raid}}
+	reconcileSubscriptions(context.Background(), f, overlayCB, nil, nil, quietLogger())
+	if got := sorted(f.deleted); got != "[raid111]" {
+		t.Fatalf("deleted = %s, want [raid111]", got)
+	}
+}
+
+// One type failing (403 for a broadcaster who signed in before the follower or
+// subscription scopes, 409 already exists, a 5xx or a transport error) is
+// logged and never stops the remaining types being created.
+func TestSubscribeOverlayWebhooksFailuresAreNotFatal(t *testing.T) {
+	t.Parallel()
+	f := &fakeEventSubClient{
+		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
+		typeResults: map[string]twitcheventsub.SubscribeResult{
+			overlayrelay.SubTypeFollow:    {StatusCode: http.StatusForbidden},
+			overlayrelay.SubTypeSubscribe: {StatusCode: http.StatusForbidden},
+			overlayrelay.SubTypeSubGift:   {StatusCode: http.StatusConflict},
+			overlayrelay.SubTypeResub:     {StatusCode: http.StatusInternalServerError, Body: []byte("boom")},
+		},
+		typeErrs: map[string]error{overlayrelay.SubTypeCheer: errors.New("dial tcp: timeout")},
+	}
+	subscribeOverlayWebhooks(context.Background(), f, "111", quietLogger())
+	if got, want := sorted(f.created), sorted(allTypesFor("111")); got != want {
+		t.Fatalf("attempted = %s, want every type attempted: %s", got, want)
+	}
+}
+
+func TestOverlaySubScope(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		overlayrelay.SubTypeCheer:      "bits:read",
+		overlayrelay.SubTypePowerUp:    "bits:read",
+		overlayrelay.SubTypeRedemption: "channel:read:redemptions",
+		overlayrelay.SubTypeFollow:     "moderator:read:followers",
+		overlayrelay.SubTypeSubscribe:  "channel:read:subscriptions",
+		overlayrelay.SubTypeSubGift:    "channel:read:subscriptions",
+		overlayrelay.SubTypeResub:      "channel:read:subscriptions",
+	}
+	for subType, want := range cases {
+		if got := overlaySubScope(subType); got != want {
+			t.Errorf("%s: scope = %q, want %q", subType, got, want)
+		}
+	}
+}
+
+// Revoking the last device deletes the new types too, including the raid
+// subscription keyed on to_broadcaster_user_id, and nothing of another
+// broadcaster's.
+func TestUnsubscribeOverlayWebhooksDeletesNewTypes(t *testing.T) {
+	t.Parallel()
+	existing := append(enabledAllTypes("111"), enabledAllTypes("999")...)
+	f := &fakeEventSubClient{existing: existing}
+	unsubscribeOverlayWebhooks(context.Background(), f, overlayCB, "111", fakeDevices{}, &fakeRewards{}, quietLogger())
+	var want []string
+	for _, subType := range overlaySubTypes {
+		want = append(want, subType+"-111")
+	}
+	if got := sorted(f.deleted); got != sorted(want) {
+		t.Fatalf("deleted = %s, want %s", got, sorted(want))
 	}
 }
 
@@ -132,11 +285,7 @@ func TestReconcileSkipsAlreadyEnabled(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{
 		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
-		existing: []twitcheventsub.EventSubSubscription{
-			sub("a", overlayrelay.SubTypeCheer, "111", overlayCB, twitcheventsub.StatusEnabled),
-			sub("b", overlayrelay.SubTypeRedemption, "111", overlayCB, twitcheventsub.StatusEnabled),
-			sub("c", overlayrelay.SubTypePowerUp, "111", overlayCB, twitcheventsub.StatusEnabled),
-		},
+		existing:  enabledAllTypes("111"),
 	}
 	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
 	if len(f.created) != 0 {
@@ -150,13 +299,11 @@ func TestReconcileSkipsAlreadyEnabled(t *testing.T) {
 func TestReconcileRecreatesDisabled(t *testing.T) {
 	t.Parallel()
 	// A disabled overlay sub for an active broadcaster is treated as missing.
+	existing := enabledAllTypes("111")
+	existing[0].Status = "authorization_revoked" // the cheer sub
 	f := &fakeEventSubClient{
 		subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted},
-		existing: []twitcheventsub.EventSubSubscription{
-			sub("a", overlayrelay.SubTypeCheer, "111", overlayCB, "authorization_revoked"),
-			sub("b", overlayrelay.SubTypeRedemption, "111", overlayCB, twitcheventsub.StatusEnabled),
-			sub("c", overlayrelay.SubTypePowerUp, "111", overlayCB, twitcheventsub.StatusEnabled),
-		},
+		existing:  existing,
 	}
 	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger())
 	if len(f.created) != 1 || f.created[0] != overlayrelay.SubTypeCheer+"|111" {
@@ -263,7 +410,7 @@ func TestReconcileDeviceAndRewardNoDuplicates(t *testing.T) {
 	t.Parallel()
 	f := &fakeEventSubClient{subResult: twitcheventsub.SubscribeResult{StatusCode: http.StatusAccepted}}
 	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, []string{"111"}, quietLogger())
-	want := sorted([]string{overlayrelay.SubTypeCheer + "|111", overlayrelay.SubTypeRedemption + "|111", overlayrelay.SubTypePowerUp + "|111"})
+	want := sorted(allTypesFor("111"))
 	if got := sorted(f.created); got != want {
 		t.Fatalf("created = %s, want %s", got, want)
 	}

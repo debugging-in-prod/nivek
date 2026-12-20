@@ -55,6 +55,9 @@ type EventSubSubscription struct {
 	Version   string `json:"version"`
 	Condition struct {
 		BroadcasterUserID string `json:"broadcaster_user_id"`
+		// ToBroadcasterUserID is set only on channel.raid subscriptions for
+		// incoming raids, which carry no broadcaster_user_id.
+		ToBroadcasterUserID string `json:"to_broadcaster_user_id"`
 	} `json:"condition"`
 	Transport struct {
 		Method   string `json:"method"`
@@ -63,12 +66,30 @@ type EventSubSubscription struct {
 	CreatedAt string `json:"created_at"`
 }
 
+// OwnerUserID returns the broadcaster a subscription belongs to: the
+// condition's broadcaster_user_id, or to_broadcaster_user_id for an incoming
+// channel.raid subscription, whose condition has no broadcaster_user_id. It is
+// "" for a subscription with neither (such as an outgoing raid subscription
+// keyed on from_broadcaster_user_id).
+func (s EventSubSubscription) OwnerUserID() string {
+	if s.Condition.BroadcasterUserID != "" {
+		return s.Condition.BroadcasterUserID
+	}
+	return s.Condition.ToBroadcasterUserID
+}
+
 type subscriptionPayload struct {
 	Type      string `json:"type"`
 	Version   string `json:"version"`
 	Condition struct {
-		BroadcasterUserID string  `json:"broadcaster_user_id"`
-		UserId            *string `json:"user_id,omitempty"`
+		// BroadcasterUserID is omitempty only for channel.raid, whose condition
+		// carries exactly one of from/to_broadcaster_user_id instead. Every
+		// other Subscribe* rejects an empty broadcaster id before building the
+		// payload, so their requests are unchanged.
+		BroadcasterUserID   string  `json:"broadcaster_user_id,omitempty"`
+		UserId              *string `json:"user_id,omitempty"`
+		ModeratorUserID     string  `json:"moderator_user_id,omitempty"`
+		ToBroadcasterUserID string  `json:"to_broadcaster_user_id,omitempty"`
 	} `json:"condition"`
 	Transport struct {
 		Method   string `json:"method"`
