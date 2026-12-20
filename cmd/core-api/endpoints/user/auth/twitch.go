@@ -103,7 +103,16 @@ func NewTwitchStartEndpoint(svc nivek.NivekService) echo.HandlerFunc {
 	}
 }
 
-func NewTwitchCallbackEndpoint(svc nivek.NivekService) echo.HandlerFunc {
+// NewTwitchCallbackEndpoint handles Twitch's OAuth redirect. onSignedIn, when
+// non-nil, is called with the broadcaster's Twitch ID after every successful
+// sign-in. routes/register.go passes the overlay package's channel points
+// subscription sync (the same hook as the currency settings save), so a
+// broadcaster who signs in again to grant channel:read:redemptions gets their
+// redemption EventSub subscription straight away instead of at the next
+// settings save or core-api restart. It must not block (the sync runs in its
+// own goroutine) and cannot affect the sign-in: a panic is recovered, and the
+// sync only logs subscription failures.
+func NewTwitchCallbackEndpoint(svc nivek.NivekService, onSignedIn func(twitchID string)) echo.HandlerFunc {
 	loginNotifier := alerting.NewLoginNotifier()
 	return func(c echo.Context) error {
 		cfg, ok := svc.CustomConfig().(coreconfig.CoreAPIConfig)
@@ -196,8 +205,24 @@ func NewTwitchCallbackEndpoint(svc nivek.NivekService) echo.HandlerFunc {
 			})
 		}
 
+		notifySignedIn(svc.Logger(), onSignedIn, profile.ID)
+
 		return redirectToLanding(c, cfg, "")
 	}
+}
+
+// notifySignedIn runs the sign-in hook, recovering a panic so it can never
+// fail a sign-in whose session is already issued.
+func notifySignedIn(logger logrus.FieldLogger, onSignedIn func(string), twitchID string) {
+	if onSignedIn == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Errorf("twitch oauth: sign-in hook panic for %s: %v", twitchID, r)
+		}
+	}()
+	onSignedIn(twitchID)
 }
 
 func exchangeCodeForToken(ctx context.Context, cfg coreconfig.CoreAPIConfig, code string) (string, error) {

@@ -131,9 +131,10 @@ func runSubscriptionJob(logger logrus.FieldLogger, name string, locks *overlayre
 // records it in enabled (nil = not tracked). A 403 means the broadcaster has
 // not granted that type's scope (bits, redemptions, followers, subscriptions),
 // usually because they authorized before it was requested, so it is logged and
-// skipped, not treated as a failure. Signing in again with the scope does not
-// create the subscription by itself: it is retried at the next core-api
-// restart (boot reconcile) or overlay device mint. A 409 means the
+// skipped, not treated as a failure. It is retried at the next core-api
+// restart (boot reconcile) or overlay device mint; the redemption type of a
+// broadcaster who buys coins with channel points is also retried when they
+// sign in again or save their currency settings. A 409 means the
 // subscription already exists. Nothing here is fatal, and one type failing
 // never stops the caller creating the others.
 //
@@ -516,8 +517,9 @@ type deviceChecker interface {
 // The subscription uses the app token; Twitch accepts it only if the
 // broadcaster granted channel:read:redemptions at sign-in (requested since the
 // overlay relay shipped). A 403 is logged; the broadcaster must sign in again
-// to grant it, and the subscription is then created by the next settings save,
-// boot-time reconcile or device mint (sign-in alone does not create it).
+// to grant it. routes/register.go also runs this hook after every sign-in, so
+// that sign-in creates the subscription (as would the next settings save,
+// boot-time reconcile or device mint).
 func NewChannelPointsSubscriptionSync(svc nivek.NivekService, relay overlayrelay.Service, subLocks *overlayrelay.KeyedMutex, enabled *overlayrelay.EnabledSubscriptions) func(channelTwitchID string) {
 	rewards := slots.NewChannelPointsService(svc)
 	return func(channelTwitchID string) {
