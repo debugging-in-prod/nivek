@@ -325,7 +325,7 @@ func TestEventSubRevocationClearsType(t *testing.T) {
 // the broadcaster is known the field is present even when empty; it is left
 // out when the broadcaster was never reconciled or the Twitch id lookup
 // fails.
-func TestConnectReadyFrameEnabledEventTypes(t *testing.T) {
+func TestConnectReadyFrameEnabledSubscriptionTypes(t *testing.T) {
 	t.Parallel()
 	enabled := overlayrelay.NewEnabledSubscriptions()
 	enabled.Set("111", overlayrelay.SubTypeRaid, true)
@@ -336,7 +336,7 @@ func TestConnectReadyFrameEnabledEventTypes(t *testing.T) {
 		enabled *overlayrelay.EnabledSubscriptions
 		want    string
 	}{
-		"confirmed":          {&fakeConnectRelay{twitchID: "111"}, enabled, `{"type":"ready","enabled_event_types":["channel.channel_points_custom_reward_redemption.add","channel.raid"]}`},
+		"confirmed":          {&fakeConnectRelay{twitchID: "111"}, enabled, `{"type":"ready","enabled_subscription_types":["channel.channel_points_custom_reward_redemption.add","channel.raid"]}`},
 		"never reconciled":   {&fakeConnectRelay{twitchID: "999"}, enabled, `{"type":"ready"}`},
 		"no twitch id":       {&fakeConnectRelay{}, enabled, `{"type":"ready"}`},
 		"lookup failure":     {&fakeConnectRelay{twitchID: "111", twitchErr: errors.New("db down")}, enabled, `{"type":"ready"}`},
@@ -346,7 +346,7 @@ func TestConnectReadyFrameEnabledEventTypes(t *testing.T) {
 			e.Set("222", overlayrelay.SubTypeFollow, true)
 			e.Set("222", overlayrelay.SubTypeFollow, false)
 			return e
-		}(), `{"type":"ready","enabled_event_types":[]}`},
+		}(), `{"type":"ready","enabled_subscription_types":[]}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			conn, ctx := dialConnectEnabled(t, tc.relay, tc.enabled, 0)

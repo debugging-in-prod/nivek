@@ -7,7 +7,7 @@ import (
 
 // EnabledSubscriptions records, per broadcaster Twitch id, which overlay
 // EventSub subscription types Twitch has confirmed for this app. The connect
-// endpoint reports the set in the "ready" frame (ServerFrame.EnabledEventTypes),
+// endpoint reports the set in the "ready" frame (ServerFrame.EnabledSubscriptionTypes),
 // and every later change is pushed to the broadcaster's connected overlay as a
 // "subscriptions" frame (OnChange, Registry.PushSubscriptions), so an overlay
 // can use another source for any kind nivek will not deliver (for example

@@ -152,11 +152,11 @@ func TestRegistryPushSubscriptionsTargetsBroadcaster(t *testing.T) {
 
 	select {
 	case frame := <-mine.Out():
-		if frame.Type != MsgSubscriptions || frame.Event != nil || frame.EnabledEventTypes == nil {
+		if frame.Type != MsgSubscriptions || frame.Event != nil || frame.EnabledSubscriptionTypes == nil {
 			t.Fatalf("frame = %+v", frame)
 		}
-		if got := *frame.EnabledEventTypes; len(got) != 2 || got[0] != SubTypeCheer || got[1] != SubTypeRaid {
-			t.Fatalf("enabled_event_types = %v", got)
+		if got := *frame.EnabledSubscriptionTypes; len(got) != 2 || got[0] != SubTypeCheer || got[1] != SubTypeRaid {
+			t.Fatalf("enabled_subscription_types = %v", got)
 		}
 	default:
 		t.Fatal("frame was not queued for the broadcaster")

@@ -156,12 +156,12 @@ func TestReadyFrameJSON(t *testing.T) {
 	}{
 		"confirmed, sorted": {
 			[]string{SubTypeRaid, SubTypeRedemption}, true,
-			`{"type":"ready","enabled_event_types":["channel.channel_points_custom_reward_redemption.add","channel.raid"]}`,
+			`{"type":"ready","enabled_subscription_types":["channel.channel_points_custom_reward_redemption.add","channel.raid"]}`,
 		},
 		// Known but nothing confirmed: present and empty, so the overlay
 		// knows the (empty) set is authoritative.
-		"known, none confirmed (nil)":   {nil, true, `{"type":"ready","enabled_event_types":[]}`},
-		"known, none confirmed (empty)": {[]string{}, true, `{"type":"ready","enabled_event_types":[]}`},
+		"known, none confirmed (nil)":   {nil, true, `{"type":"ready","enabled_subscription_types":[]}`},
+		"known, none confirmed (empty)": {[]string{}, true, `{"type":"ready","enabled_subscription_types":[]}`},
 		// Unknown: the field is omitted, so the frame is exactly what older
 		// overlays already parse.
 		"unknown": {[]string{SubTypeRaid}, false, `{"type":"ready"}`},
@@ -185,7 +185,7 @@ func TestReadyFrameJSON(t *testing.T) {
 	}
 }
 
-// The subscriptions frame always carries enabled_event_types (sorted, [] when
+// The subscriptions frame always carries enabled_subscription_types (sorted, [] when
 // empty) and nothing else: no seq, no id, no event.
 func TestSubscriptionsFrameJSON(t *testing.T) {
 	t.Parallel()
@@ -195,13 +195,13 @@ func TestSubscriptionsFrameJSON(t *testing.T) {
 	}{
 		"sorted": {
 			[]string{SubTypeRaid, SubTypeFollow, SubTypeCheer},
-			`{"type":"subscriptions","enabled_event_types":["channel.cheer","channel.follow","channel.raid"]}`,
+			`{"type":"subscriptions","enabled_subscription_types":["channel.cheer","channel.follow","channel.raid"]}`,
 		},
-		"nil is an empty list":   {nil, `{"type":"subscriptions","enabled_event_types":[]}`},
-		"empty is an empty list": {[]string{}, `{"type":"subscriptions","enabled_event_types":[]}`},
+		"nil is an empty list":   {nil, `{"type":"subscriptions","enabled_subscription_types":[]}`},
+		"empty is an empty list": {[]string{}, `{"type":"subscriptions","enabled_subscription_types":[]}`},
 	} {
 		frame := SubscriptionsFrame(tc.types)
-		if frame.Type != MsgSubscriptions || frame.Event != nil || frame.EnabledEventTypes == nil || *frame.EnabledEventTypes == nil {
+		if frame.Type != MsgSubscriptions || frame.Event != nil || frame.EnabledSubscriptionTypes == nil || *frame.EnabledSubscriptionTypes == nil {
 			t.Fatalf("%s: frame = %+v", name, frame)
 		}
 		raw, err := json.Marshal(frame)
@@ -225,7 +225,7 @@ func TestSubscriptionsFrameJSON(t *testing.T) {
 	// The frame holds its own sorted copy: the caller's slice is untouched.
 	in := []string{SubTypeRaid, SubTypeCheer}
 	frame := SubscriptionsFrame(in)
-	(*frame.EnabledEventTypes)[0] = "mutated"
+	(*frame.EnabledSubscriptionTypes)[0] = "mutated"
 	if in[0] != SubTypeRaid || in[1] != SubTypeCheer {
 		t.Fatalf("caller slice changed: %v", in)
 	}

@@ -66,7 +66,7 @@ Overlay opens the socket and sends its cursor:
 ```
 
 The relay replays everything after `since`, then sends a `ready` frame (see
-[Enabled event types](#enabled-event-types) for its `enabled_event_types`
+[Enabled subscription types](#enabled-subscription-types) for its `enabled_subscription_types`
 field), then streams live:
 
 ```json
@@ -453,7 +453,7 @@ sequenced ones its cursor still advances, so nothing is replayed again; the
 seq-0 state frame leaves the cursor alone. The `hello`/backlog/`ready` sequence
 and every existing frame are unchanged.
 
-### Enabled event types
+### Enabled subscription types
 
 nivek tells the overlay which overlay EventSub subscription types Twitch has
 confirmed for the broadcaster, so the overlay can take any other kind (say
@@ -466,11 +466,11 @@ still `webhook_callback_verification_pending`. A 403, a failed create, a
 revocation, or a delete (device revoke, channel points off, boot prune) takes
 the type out.
 
-**In `ready`.** The `ready` frame carries the set as `enabled_event_types`,
+**In `ready`.** The `ready` frame carries the set as `enabled_subscription_types`,
 sorted:
 
 ```json
-{"type":"ready","enabled_event_types":["channel.cheer","channel.raid"]}
+{"type":"ready","enabled_subscription_types":["channel.cheer","channel.raid"]}
 ```
 
 - Once nivek knows anything for the broadcaster the field is always present,
@@ -486,10 +486,10 @@ sorted:
 connected, the relay sends:
 
 ```json
-{"type":"subscriptions","enabled_event_types":["channel.cheer","channel.raid"]}
+{"type":"subscriptions","enabled_subscription_types":["channel.cheer","channel.raid"]}
 ```
 
-- `enabled_event_types` is always present, sorted, and `[]` when empty. Each
+- `enabled_subscription_types` is always present, sorted, and `[]` when empty. Each
   frame is the whole set, not a delta: the latest frame replaces whatever the
   overlay had from `ready` or an earlier `subscriptions` frame.
 - It is sent only when the set actually changes, or when the broadcaster goes
@@ -511,7 +511,7 @@ connected, the relay sends:
   never blocks and starts no goroutines.
 
 **Older overlays.** An overlay that only knows `ready`, `event` and `pong`
-ignores the unknown `enabled_event_types` field on `ready` and the unknown
+ignores the unknown `enabled_subscription_types` field on `ready` and the unknown
 `subscriptions` frame type. Neither carries a `seq`, so its cursor, replay and
 dedup are unaffected.
 
@@ -609,7 +609,7 @@ and secret, separate from the bot's own subscriptions:
 - A create Twitch accepts (202) is `webhook_callback_verification_pending`;
   the type is reported to the overlay as enabled only once the overlay
   callback answers Twitch's verification (see
-  [Enabled event types](#enabled-event-types)).
+  [Enabled subscription types](#enabled-subscription-types)).
 - A redemption for a broadcaster with no active device is credited as coins
   but not written to the relay log (there is no overlay to feed, and a device
   minted later must not replay it).

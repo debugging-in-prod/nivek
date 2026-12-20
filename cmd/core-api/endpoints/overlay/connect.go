@@ -43,7 +43,7 @@ const (
 // cookie: the client is a desktop application, not a browser, and this keeps
 // the credential out of request logs and proxy access logs.
 //
-// The "ready" frame carries enabled_event_types: the overlay EventSub types
+// The "ready" frame carries enabled_subscription_types: the overlay EventSub types
 // Twitch confirmed for this broadcaster (enabled, shared with the subscription
 // code), so the overlay can get any other kind elsewhere. Every later change
 // to that set reaches the connected overlay as an unsequenced "subscriptions"
@@ -295,14 +295,14 @@ func broadcasterTwitchID(logger logrus.FieldLogger, relay connectRelay, enabled 
 	}
 	twitchID, err := relay.BroadcasterTwitchID(userID)
 	if err != nil {
-		logger.Warnf("overlay connect: twitch id for user %d, overlay gets no enabled_event_types: %v", userID, err)
+		logger.Warnf("overlay connect: twitch id for user %d, overlay gets no enabled_subscription_types: %v", userID, err)
 		return ""
 	}
 	return twitchID
 }
 
 // readyFrame builds the "ready" frame, with the overlay EventSub types Twitch
-// confirmed for twitchID in enabled_event_types. It is read when ready is
+// confirmed for twitchID in enabled_subscription_types. It is read when ready is
 // sent, after replay, so it is as fresh as possible. While nothing is known
 // for the broadcaster (no reconcile yet, a failed Twitch list, no Twitch id,
 // a failed lookup) the field is left out: the overlay must then not count on

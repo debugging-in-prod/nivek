@@ -123,7 +123,7 @@ func deliver(conn *Conn, frame ServerFrame) {
 		// Backed up past outboxDepth. Drop the connection rather than the
 		// frame; the client reconnects and replays from its cursor, which is
 		// lossless, and the new ready frame carries the current
-		// enabled_event_types, whereas skipping a frame here would not be.
+		// enabled_subscription_types, whereas skipping a frame here would not be.
 		conn.Close()
 	}
 }

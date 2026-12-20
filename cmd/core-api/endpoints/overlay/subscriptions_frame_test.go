@@ -64,8 +64,8 @@ func verificationBody(subType, condition string) string {
 }
 
 const (
-	subsFrameCheer = `{"type":"subscriptions","enabled_event_types":["channel.cheer"]}`
-	subsFrameEmpty = `{"type":"subscriptions","enabled_event_types":[]}`
+	subsFrameCheer = `{"type":"subscriptions","enabled_subscription_types":["channel.cheer"]}`
+	subsFrameEmpty = `{"type":"subscriptions","enabled_subscription_types":[]}`
 )
 
 // A 202 from CreateSubscription only means verification is pending: the type
@@ -159,7 +159,7 @@ func TestRevocationPushesSubscriptionsFrame(t *testing.T) {
 	enabled.Set("443367221", overlayrelay.SubTypeFollow, true)
 	enabled.Set("443367221", overlayrelay.SubTypeRaid, true)
 	conn, ctx, _, ready := wiredOverlay(t, "443367221", enabled)
-	if want := `{"type":"ready","enabled_event_types":["channel.follow","channel.raid"]}`; ready != want {
+	if want := `{"type":"ready","enabled_subscription_types":["channel.follow","channel.raid"]}`; ready != want {
 		t.Fatalf("ready = %s", ready)
 	}
 
@@ -167,7 +167,7 @@ func TestRevocationPushesSubscriptionsFrame(t *testing.T) {
 	if rec := serveWebhook(t, enabled, &fakePusher{}, nil, overlayrelay.MessageTypeRevocation, overlayrelay.SubTypeFollow, body); rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if got, want := readRaw(t, ctx, conn), `{"type":"subscriptions","enabled_event_types":["channel.raid"]}`; got != want {
+	if got, want := readRaw(t, ctx, conn), `{"type":"subscriptions","enabled_subscription_types":["channel.raid"]}`; got != want {
 		t.Fatalf("frame = %s\nwant    %s", got, want)
 	}
 
@@ -205,7 +205,7 @@ func TestReconcileAfterConnectPushesSubscriptionsFrame(t *testing.T) {
 	}
 	reconcileSubscriptions(context.Background(), f, overlayCB, []string{"111"}, nil, quietLogger(), NewSubscriptionLocks(), enabled)
 
-	if got, want := readRaw(t, ctx, conn), `{"type":"subscriptions","enabled_event_types":["channel.cheer","channel.raid"]}`; got != want {
+	if got, want := readRaw(t, ctx, conn), `{"type":"subscriptions","enabled_subscription_types":["channel.cheer","channel.raid"]}`; got != want {
 		t.Fatalf("frame = %s\nwant    %s", got, want)
 	}
 	expectNoFrame(t, ctx, conn, 300*time.Millisecond)
@@ -244,7 +244,7 @@ func TestNotificationMarksEnabledBeforeEvent(t *testing.T) {
 	if err := json.Unmarshal([]byte(readRaw(t, ctx, conn)), &event); err != nil {
 		t.Fatal(err)
 	}
-	if event.Type != overlayrelay.MsgEvent || event.Event == nil || event.Event.Seq != 1 || event.Event.Kind != overlayrelay.KindCheer || event.EnabledEventTypes != nil {
+	if event.Type != overlayrelay.MsgEvent || event.Event == nil || event.Event.Seq != 1 || event.Event.Kind != overlayrelay.KindCheer || event.EnabledSubscriptionTypes != nil {
 		t.Fatalf("second frame = %+v", event)
 	}
 
@@ -278,7 +278,7 @@ func TestSubscriptionsFrameDuringReplayFollowsReady(t *testing.T) {
 	if first.Type != overlayrelay.MsgEvent || first.Event == nil || first.Event.Seq != 1 {
 		t.Fatalf("first frame = %+v", first)
 	}
-	if got, want := readRaw(t, ctx, conn), `{"type":"ready","enabled_event_types":["channel.cheer"]}`; got != want {
+	if got, want := readRaw(t, ctx, conn), `{"type":"ready","enabled_subscription_types":["channel.cheer"]}`; got != want {
 		t.Fatalf("ready = %s\nwant    %s", got, want)
 	}
 	if got := readRaw(t, ctx, conn); got != subsFrameCheer {
