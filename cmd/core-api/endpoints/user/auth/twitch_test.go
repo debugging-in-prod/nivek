@@ -1,10 +1,23 @@
 package auth
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/labstack/echo/v4"
 	"github.com/sirupsen/logrus"
+	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/coreconfig"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlaytwitch"
 )
 
 func quietLogger() *logrus.Logger {
@@ -39,4 +52,66 @@ func TestNotifySignedIn(t *testing.T) {
 		}()
 		notifySignedIn(quietLogger(), func(string) { panic("subscribe failed") }, "12345")
 	})
+}
+
+type startNivek struct{ nivek.NivekService }
+
+func (startNivek) CustomConfig() any      { return coreconfig.CoreAPIConfig{TwitchClientID: "cid"} }
+func (startNivek) Logger() *logrus.Logger { return quietLogger() }
+
+// TestSignInScopes pins the exact scopes requested: the ones EventSub needs
+// plus every one the overlay's Twitch calls need.
+func TestSignInScopes(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/api/auth/twitch/start", nil), rec)
+	if err := NewTwitchStartEndpoint(startNivek{})(c); err != nil {
+		t.Fatal(err)
+	}
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "channel:bot bits:read channel:read:redemptions channel:read:subscriptions moderator:read:followers " +
+		"user:write:chat moderator:manage:announcements moderator:manage:shoutouts channel:manage:raids " +
+		"channel:manage:broadcast channel:manage:redemptions"
+	got := loc.Query().Get("scope")
+	if got != want {
+		t.Errorf("scope = %q\nwant    %q", got, want)
+	}
+	for _, scope := range overlaytwitch.RequiredScopes() {
+		if !strings.Contains(" "+got+" ", " "+scope+" ") {
+			t.Errorf("sign-in does not request %s, which the overlay needs", scope)
+		}
+	}
+}
+
+type fakeGrants struct {
+	userID int
+	grant  overlaytwitch.Grant
+	ctxErr error
+	err    error
+}
+
+func (f *fakeGrants) SaveGrant(ctx context.Context, userID int, g overlaytwitch.Grant) error {
+	f.userID, f.grant, f.ctxErr = userID, g, ctx.Err()
+	return f.err
+}
+
+func TestSaveGrant(t *testing.T) {
+	logs := &bytes.Buffer{}
+	logger := logrus.New()
+	logger.SetOutput(logs)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the sign-in's own deadline is spent; storing must still run
+	grants := &fakeGrants{err: errors.New("relation does not exist")}
+	saveGrant(ctx, logger, grants, 7, "1001", twitchTokenResponse{
+		AccessToken: "secret-a", RefreshToken: "secret-r", ExpiresIn: 3600, Scope: []string{"bits:read"},
+	})
+	want := overlaytwitch.Grant{TwitchUserID: "1001", AccessToken: "secret-a", RefreshToken: "secret-r", Scopes: []string{"bits:read"}, ExpiresIn: time.Hour}
+	if grants.userID != 7 || !reflect.DeepEqual(grants.grant, want) || grants.ctxErr != nil {
+		t.Fatalf("saved %d %+v (ctx %v)", grants.userID, grants.grant, grants.ctxErr)
+	}
+	if !strings.Contains(logs.String(), "relation does not exist") || strings.Contains(logs.String(), "secret-") {
+		t.Fatalf("log = %s", logs)
+	}
 }

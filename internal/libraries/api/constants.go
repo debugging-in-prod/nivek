@@ -95,6 +95,19 @@ const (
 	// Sanitized diagnostics log upload from the overlay app, authenticated by
 	// the overlay device token as a bearer header (docs/OVERLAY_DIAGNOSTICS.md).
 	PostOverlayDiagnostics = "/overlay/diagnostics"
+	// Outbound Twitch calls the overlay makes as its broadcaster,
+	// authenticated by the overlay device token as a bearer header
+	// (docs/OVERLAY_API.md).
+	GetOverlayTwitchUser          = "/overlay/twitch/user"
+	GetOverlayTwitchUserColor     = "/overlay/twitch/user/color"
+	GetOverlayTwitchStreams       = "/overlay/twitch/streams"
+	PostOverlayTwitchChat         = "/overlay/twitch/chat"
+	PostOverlayTwitchAnnouncement = "/overlay/twitch/announcement"
+	PostOverlayTwitchShoutout     = "/overlay/twitch/shoutout"
+	PostOverlayTwitchRaid         = "/overlay/twitch/raid"
+	PutOverlayTwitchChannel       = "/overlay/twitch/channel"
+	GetOverlayTwitchRewards       = "/overlay/twitch/rewards"
+	PutOverlayTwitchReward        = "/overlay/twitch/rewards/:id"
 
 	PutCreateNewUser              = "/bot/channels/create"
 	GetActiveChannels             = "/bot/channels/active"

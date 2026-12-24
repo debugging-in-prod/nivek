@@ -2,6 +2,7 @@ package routes
 
 import (
 	"github.com/labstack/echo/v4"
+	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/coreconfig"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints"
 	activityEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/activity"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/autoshout"
@@ -25,6 +26,7 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivek"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/nivekmiddleware"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlaytwitch"
 )
 
 // RegisterRoutes mounts every core-api route. overlaySubLocks and
@@ -62,12 +64,21 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	// restart.
 	channelPointsSync := overlay.NewChannelPointsSubscriptionSync(svc, overlayRelay, overlaySubLocks, overlayEnabledSubs)
 
+	// Twitch calls the overlay makes as its broadcaster. Sign-in stores the
+	// token these use, so the callback and the overlay routes share the one
+	// instance (which also serialises token refreshes).
+	coreCfg, _ := svc.CustomConfig().(coreconfig.CoreAPIConfig)
+	overlayTwitch := overlaytwitch.NewService(svc, overlaytwitch.Config{
+		ClientID:     coreCfg.TwitchClientID,
+		ClientSecret: coreCfg.TwitchClientSecret,
+	})
+
 	e.GET(apilib.HelloWorld, endpoints.NewIndexEndpoint(svc))
 
 	// OAuth endpoints are public. They create the local HttpOnly session cookie
 	// only after state validation and a successful Twitch identity lookup.
 	e.GET(apilib.GetTwitchStart, auth.NewTwitchStartEndpoint(svc))
-	e.GET(apilib.GetTwitchCallback, auth.NewTwitchCallbackEndpoint(svc, channelPointsSync))
+	e.GET(apilib.GetTwitchCallback, auth.NewTwitchCallbackEndpoint(svc, overlayTwitch, channelPointsSync))
 
 	// Logout must remain callable with an expired or corrupt JWT so the browser
 	// can always clear stale cookies.
@@ -164,6 +175,18 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	// header), not by session: the caller is the desktop overlay app sending
 	// a sanitized diagnostics log. Rate limited per device; bounded retention.
 	e.POST(apilib.PostOverlayDiagnostics, overlay.NewPostDiagnosticsEndpoint(svc, overlayRelay))
+	// Same device-token authentication, in the handler: the overlay acting on
+	// Twitch as the device's owner, with the token stored at their sign-in.
+	e.GET(apilib.GetOverlayTwitchUser, overlay.NewGetTwitchUserEndpoint(svc, overlayRelay, overlayTwitch))
+	e.GET(apilib.GetOverlayTwitchUserColor, overlay.NewGetTwitchUserColorEndpoint(svc, overlayRelay, overlayTwitch))
+	e.GET(apilib.GetOverlayTwitchStreams, overlay.NewGetTwitchStreamsEndpoint(svc, overlayRelay, overlayTwitch))
+	e.POST(apilib.PostOverlayTwitchChat, overlay.NewPostTwitchChatEndpoint(svc, overlayRelay, overlayTwitch))
+	e.POST(apilib.PostOverlayTwitchAnnouncement, overlay.NewPostTwitchAnnouncementEndpoint(svc, overlayRelay, overlayTwitch))
+	e.POST(apilib.PostOverlayTwitchShoutout, overlay.NewPostTwitchShoutoutEndpoint(svc, overlayRelay, overlayTwitch))
+	e.POST(apilib.PostOverlayTwitchRaid, overlay.NewPostTwitchRaidEndpoint(svc, overlayRelay, overlayTwitch))
+	e.PUT(apilib.PutOverlayTwitchChannel, overlay.NewPutTwitchChannelEndpoint(svc, overlayRelay, overlayTwitch))
+	e.GET(apilib.GetOverlayTwitchRewards, overlay.NewGetTwitchRewardsEndpoint(svc, overlayRelay, overlayTwitch))
+	e.PUT(apilib.PutOverlayTwitchReward, overlay.NewPutTwitchRewardEndpoint(svc, overlayRelay, overlayTwitch))
 
 	botAuth := nivekmiddleware.NewHMACMiddleware("BOT_API_HMAC_KEY")
 	e.GET(apilib.GetActiveChannels, bot.NewGetActiveChannelsEndpoint(svc), botAuth)

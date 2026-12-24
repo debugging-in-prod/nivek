@@ -516,3 +516,19 @@ CREATE TABLE IF NOT EXISTS hangman (
     word VARCHAR(50),
     guesses VARCHAR(51) -- comma-delimited list of letters guessed
 );
+
+-- The Twitch user token each broadcaster granted at sign-in, used by core-api
+-- for the overlay's outbound Twitch calls (/api/overlay/twitch/*,
+-- docs/OVERLAY_API.md). access_token and refresh_token are sealed with
+-- AES-256-GCM under a key derived from TWITCH_CLIENT_SECRET, never plaintext.
+-- scopes is what the broadcaster granted, space-separated. The row goes with
+-- the user.
+CREATE TABLE IF NOT EXISTS nivek.twitch_user_token (
+    user_id        INTEGER PRIMARY KEY REFERENCES nivek.users(id) ON DELETE CASCADE,
+    twitch_user_id VARCHAR(64) NOT NULL,
+    access_token   TEXT NOT NULL,
+    refresh_token  TEXT NOT NULL,
+    scopes         TEXT NOT NULL DEFAULT '',
+    expires_at     TIMESTAMPTZ NOT NULL,
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
