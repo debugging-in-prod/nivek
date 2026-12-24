@@ -365,6 +365,10 @@ const (
 	// cursor and plays no part in replay. Overlays that only know ready, event
 	// and pong ignore the unknown type.
 	MsgSubscriptions = "subscriptions"
+	// MsgCommand carries one chat command for the connected overlay to perform
+	// now (CommandFrame). Like MsgSubscriptions it has no seq, is never stored
+	// or replayed, and is ignored by overlays that don't know it.
+	MsgCommand = "command"
 )
 
 // Hello is the first frame the overlay sends. Since is the last seq it durably
@@ -382,8 +386,9 @@ type ClientFrame struct {
 }
 
 // ServerFrame is anything the relay sends down. Event is set only for
-// MsgEvent frames -- it is a named field rather than an embedded one because
-// encoding/json cannot marshal a nil embedded struct pointer.
+// MsgEvent frames, nested under "event". CommandPayload is set only for
+// MsgCommand frames and is embedded, so its fields sit next to "type"; when it
+// is nil encoding/json leaves them all out.
 //
 // EnabledSubscriptionTypes is set only on MsgReady and MsgSubscriptions frames: the
 // overlay EventSub subscription types Twitch has confirmed enabled for this
@@ -408,6 +413,7 @@ type ServerFrame struct {
 	BroadcasterUserLogin     string    `json:"broadcaster_user_login,omitempty"`
 	Event                    *Event    `json:"event,omitempty"`
 	EnabledSubscriptionTypes *[]string `json:"enabled_subscription_types,omitempty"`
+	*CommandPayload
 }
 
 // SubscriptionsFrame builds the MsgSubscriptions frame for types: a sorted
