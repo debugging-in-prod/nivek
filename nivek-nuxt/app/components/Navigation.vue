@@ -3,15 +3,19 @@ import { isNavLinkActive, siteNavLinks } from '~/utils/navigation'
 
 // Site-wide navigation. `bar` renders a horizontal list for the public top
 // bar; `sidebar` renders a vertical list for the signed-in app shell. The link
-// set and the "current page" rule come from utils/navigation.ts.
-withDefaults(defineProps<{ variant?: 'bar' | 'sidebar' }>(), { variant: 'bar' })
+// set and the "current page" rule come from utils/navigation.ts. `signedIn`
+// comes from the layout, which holds it false until mounted so that hydration
+// matches the server's HTML; don't read the auth store for it here.
+const props = withDefaults(defineProps<{ variant?: 'bar' | 'sidebar'; signedIn?: boolean }>(), {
+  variant: 'bar',
+  signedIn: false,
+})
 
-const auth = useAuthStore()
 const route = useRoute()
 const hasOverlayAccess = useHasOverlayAccess()
 
 const links = computed(() =>
-  siteNavLinks({ signedIn: !!auth.user, overlayAccess: hasOverlayAccess.value }),
+  siteNavLinks({ signedIn: props.signedIn, overlayAccess: hasOverlayAccess.value }),
 )
 </script>
 

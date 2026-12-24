@@ -5,6 +5,14 @@ import { DASH_PANELS } from '~/utils/navigation'
 const auth = useAuthStore()
 const { activePanel, selectPanel } = useDashPanels()
 
+// auth.client.ts resolves the session before hydration, so the client's first
+// render must repeat the server's placeholder. Swapping after mount makes Vue
+// replace the root instead of reusing the server's div with its stale class.
+const mounted = ref(false)
+onMounted(() => {
+  mounted.value = true
+})
+
 const displayName = computed(
   () =>
     auth.user?.twitch_display_name || auth.user?.twitch_login || auth.user?.username || 'Streamer',
@@ -38,7 +46,7 @@ const features = [
 </script>
 
 <template>
-  <div v-if="!auth.initialized" class="auth-loading" aria-live="polite">
+  <div v-if="!mounted || !auth.initialized" class="auth-loading" aria-live="polite">
     Checking your session…
   </div>
 

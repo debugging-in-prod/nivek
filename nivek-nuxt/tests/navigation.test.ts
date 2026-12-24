@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DASH_PANELS,
   dashPanelLabel,
+  isFullWidthRoute,
   isNavLinkActive,
   pageTitleFor,
   siteNavLinks,
@@ -45,6 +46,15 @@ test('isNavLinkActive: sections match their sub-pages but not prefixes', () => {
   assert.equal(isNavLinkActive('/df/', '/df'), true)
   assert.equal(isNavLinkActive('/dfx', '/df'), false)
   assert.equal(isNavLinkActive('/commands#top', '/commands'), true)
+})
+
+test('isFullWidthRoute: /df and its sub-pages only', () => {
+  for (const p of ['/df', '/df/', '/df/citizens', '/df/help', '/df?z=1']) {
+    assert.equal(isFullWidthRoute(p), true, p)
+  }
+  for (const p of ['/', '/commands', '/devlog', '/overlay', '/dfx']) {
+    assert.equal(isFullWidthRoute(p), false, p)
+  }
 })
 
 test('pageTitleFor: maps routes to top-bar titles', () => {

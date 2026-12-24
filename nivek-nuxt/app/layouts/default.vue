@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { API_ROUTES } from '~/utils/constants'
-import { DASH_PANELS, dashPanelLabel, pageTitleFor, type DashPanelId } from '~/utils/navigation'
+import {
+  DASH_PANELS,
+  dashPanelLabel,
+  isFullWidthRoute,
+  pageTitleFor,
+  type DashPanelId,
+} from '~/utils/navigation'
 
 // Site shell, in two shapes:
 // - signed out: a top bar (brand, site nav, "Sign in with Twitch") over a
@@ -12,7 +18,18 @@ const auth = useAuthStore()
 const route = useRoute()
 const { activePanel, togglePanel, selectPanel } = useDashPanels()
 
-const signedIn = computed(() => !!auth.user)
+// The server never knows the session, but auth.client.ts resolves it before
+// hydration. Hold the signed-out shell until mounted so the client's first
+// render matches the server's HTML. Everything here that depends on auth state
+// must go through these two.
+const mounted = ref(false)
+onMounted(() => {
+  mounted.value = true
+})
+const signedIn = computed(() => mounted.value && !!auth.user)
+const authReady = computed(() => mounted.value && auth.initialized)
+
+const fullWidth = computed(() => isFullWidthRoute(route.path))
 const onDashboard = computed(() => route.path === '/')
 const navOpen = ref(false)
 
@@ -49,7 +66,7 @@ watch(
 <template>
   <div
     class="shell"
-    :class="signedIn ? 'shell--app' : 'shell--public'"
+    :class="[signedIn ? 'shell--app' : 'shell--public', { 'shell--wide': fullWidth }]"
     @keydown.esc="navOpen = false"
   >
     <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -74,8 +91,8 @@ watch(
       </button>
 
       <div v-if="!signedIn" id="shell-nav" class="topbar-nav" :class="{ open: navOpen }">
-        <Navigation variant="bar" />
-        <a v-if="auth.initialized" class="btn btn-twitch btn-sm" :href="API_ROUTES.TwitchStart"
+        <Navigation variant="bar" :signed-in="signedIn" />
+        <a v-if="authReady" class="btn btn-twitch btn-sm" :href="API_ROUTES.TwitchStart"
           >Sign in with Twitch</a
         >
       </div>
@@ -97,7 +114,7 @@ watch(
         <!-- munk image preserved: authed-only, as before -->
         <img class="sidebar-logo" src="/munk.gif" width="72" height="72" alt="" />
 
-        <Navigation variant="sidebar" />
+        <Navigation variant="sidebar" :signed-in="signedIn" />
 
         <nav class="panel-nav" aria-labelledby="panel-nav-heading">
           <h2 id="panel-nav-heading" class="sidebar-heading">Bot settings</h2>
@@ -272,6 +289,10 @@ watch(
 .shell--app .content {
   max-width: 1200px;
 }
+/* The DF map uses all the width it can get (see isFullWidthRoute). */
+.shell--wide .content {
+  max-width: none;
+}
 
 /* ---------- Sidebar (signed in) ---------- */
 .sidebar {
@@ -351,6 +372,9 @@ watch(
   width: 100%;
   max-width: 1120px;
   margin: 0 auto;
+}
+.shell--wide .site-footer {
+  max-width: none;
 }
 .site-footer code {
   color: var(--color-text-muted);

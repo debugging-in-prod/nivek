@@ -39,6 +39,12 @@ function normalizePath(p: string): string {
   return bare.length > 1 ? bare.replace(/\/+$/, '') || '/' : bare
 }
 
+// Routes that opt out of the shell's reading-width cap: the DF map and its
+// sub-pages, which are laid out to fill the window.
+export function isFullWidthRoute(path: string): boolean {
+  return isNavLinkActive(path, '/df')
+}
+
 // Top-bar title for a route.
 export function pageTitleFor(path: string, signedIn: boolean): string {
   if (isNavLinkActive(path, '/commands')) return 'Commands'
