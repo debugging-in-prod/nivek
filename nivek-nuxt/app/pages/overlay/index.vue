@@ -1,262 +1,327 @@
 <script setup lang="ts">
 import { API_ROUTES } from '~/utils/constants'
-import type {
-  OverlayDevice,
-  OverlayDevicesResponse,
-  CreateOverlayDeviceResponse,
-} from '~/types/overlay'
 
-// Owner-only pairing page for the Ridiculous Stream overlay. Mints the device
-// token the overlay sends in its first websocket frame; once paired, cheers,
-// power-ups, extension Bits interactions and relayed chat commands are delivered
-// to that machine.
-//
-// Two server-side behaviours drive the design here:
-//   1. Minting REPLACES — CreateDevice revokes the prior active token and drops
-//      any overlay still connected on it. So the button is destructive.
-//   2. The plaintext token exists only in the create response; the DB stores
-//      sha256(token). It cannot be shown again, so the copy step is mandatory.
-definePageMeta({
-  ssr: false,
-  middleware: 'overlay-access',
+// Public showcase for the Ridiculous Stream overlay. Signed-in streamers also
+// get the download and pairing steps (OverlaySetup.vue).
+const auth = useAuthStore()
+
+// auth.client.ts resolves the session before hydration, so the client's first
+// render must repeat the server's placeholder. Everything here that
+// depends on auth state goes through `session`.
+const mounted = ref(false)
+onMounted(() => {
+  mounted.value = true
+})
+const session = computed(() => {
+  if (!mounted.value || !auth.initialized) return 'pending'
+  return auth.user ? 'signed-in' : 'signed-out'
 })
 
-const devices = ref<OverlayDevice[]>([])
-const loadingDevices = ref(true)
-const generating = ref(false)
-const token = ref<string | null>(null)
-const error = ref<string | null>(null)
-const copied = ref(false)
+const features = [
+  {
+    title: 'Interactive viewer drops',
+    body: 'Viewers rain beans and toss grenades onto your screen with channel points and chat. It all bounces around with real physics.',
+  },
+  {
+    title: 'Live stream alerts',
+    body: 'Follows, subs, gift subs, raids and cheers pop up on screen the moment they happen.',
+  },
+  {
+    title: 'Slots, on screen',
+    body: 'When someone types !slots in your chat, an animated slot machine spins their result live on stream.',
+  },
+  {
+    title: 'Power-ups',
+    body: 'Let viewers spend Bits on Power-ups like a bean avalanche or a jumpscare. They stay off until you switch them on.',
+  },
+  {
+    title: 'On-screen effects',
+    body: 'Snow, lasers, zero gravity, even a nuke: full-screen chaos on cue.',
+  },
+  {
+    title: 'Stays out of your way',
+    body: 'It’s a transparent window on top of your desktop, and your clicks pass straight through to whatever is underneath.',
+  },
+]
 
-const activeDevice = computed(() => devices.value.find((d) => !d.revoked_at) ?? null)
+const steps = [
+  'Download and launch the overlay',
+  'Pair it with your channel',
+  'Check that it’s connected',
+]
 
-async function loadDevices(): Promise<void> {
-  loadingDevices.value = true
-  try {
-    const res = await api<OverlayDevicesResponse>(API_ROUTES.Secure.OverlayDevices)
-    devices.value = res.devices ?? []
-  } catch (e) {
-    error.value = 'Could not load the current overlay device.'
-    console.error('failed to list overlay devices', e)
-  } finally {
-    loadingDevices.value = false
-  }
-}
-
-async function generateToken(): Promise<void> {
-  generating.value = true
-  error.value = null
-  copied.value = false
-  token.value = null
-  try {
-    // Label is capped at 100 characters server-side; a date stamp is well under.
-    const res = await api<CreateOverlayDeviceResponse>(API_ROUTES.Secure.OverlayDevices, {
-      method: 'POST',
-      body: { label: `Overlay ${new Date().toLocaleDateString()}` },
-    })
-    token.value = res.token
-    await loadDevices()
-  } catch (e) {
-    error.value = 'Could not generate a device token. Please try again.'
-    console.error('failed to create overlay device', e)
-  } finally {
-    generating.value = false
-  }
-}
-
-async function copyToken(): Promise<void> {
-  if (!token.value) return
-  try {
-    await navigator.clipboard.writeText(token.value)
-    copied.value = true
-  } catch {
-    // Clipboard can be blocked by permissions; the token stays selectable.
-    copied.value = false
-  }
-}
-
-onMounted(loadDevices)
-
-useHead({ title: 'Overlay — peanutbudderbot' })
+useHead({
+  title: 'Ridiculous Stream overlay — peanutbudderbot',
+  meta: [
+    {
+      name: 'description',
+      content:
+        'A free Twitch stream overlay with viewer drops, live alerts, slots animations, Power-ups and on-screen effects. In early development.',
+    },
+  ],
+})
 </script>
 
 <template>
   <div class="overlay-page">
-    <section class="panel panel-head">
-      <h1 class="green">Overlay</h1>
-      <p>
-        Pair the Ridiculous Stream overlay with your channel. The overlay sends its device token
-        when it connects, and everything routed to your channel — bits, power-ups, extension
-        purchases and overlay chat commands — is delivered to whichever machine holds it.
-      </p>
-    </section>
-
-    <section class="panel">
-      <h2>Download the overlay</h2>
-      <p>
-        Grab the Ridiculous Stream overlay build, then pair it below. Unzip it and run
-        <code>RidiculousStream.exe</code> from inside the extracted folder — keep the
-        <code>.dll</code> next to it.
-      </p>
-      <a class="btn download" :href="API_ROUTES.OverlayDownload" download>Download for Windows</a>
-      <p class="hint">Windows 64-bit · ~52&nbsp;MB</p>
-    </section>
-
-    <section class="panel">
-      <h2>Current device</h2>
-      <p v-if="loadingDevices" class="state">Checking…</p>
-      <p v-else-if="!activeDevice" class="state">
-        No overlay device registered yet. Generate a token below to pair one.
-      </p>
-      <p v-else class="state device">
-        <span class="dot" :class="{ live: activeDevice.connected }" aria-hidden="true"></span>
-        <strong>{{ activeDevice.label || 'Overlay' }}</strong>
-        <span class="muted">{{ activeDevice.connected ? 'connected now' : 'not connected' }}</span>
-      </p>
-    </section>
-
-    <section class="panel">
-      <h2>Device token</h2>
-      <p class="warn">
-        Generating a token <strong>replaces</strong> the current one. Any overlay still running on
-        the old token is disconnected immediately and will need the new token pasted in.
-      </p>
-
-      <button class="btn" type="button" :disabled="generating" @click="generateToken">
-        {{ generating ? 'Generating…' : 'Generate device token' }}
-      </button>
-
-      <p v-if="error" class="state error">{{ error }}</p>
-
-      <div v-if="token" class="token-box">
-        <p class="warn once">
-          Copy this now — it is shown once and cannot be retrieved again. Only a hash is stored.
+    <section class="hero" aria-labelledby="overlay-heading">
+      <div>
+        <p class="eyebrow">Stream overlay · Early development</p>
+        <h1 id="overlay-heading" class="hero-title">
+          Let your chat make your stream <span class="green">ridiculous</span>.
+        </h1>
+        <p class="hero-lede">
+          Ridiculous Stream is a free desktop overlay that turns follows, Bits, channel points and
+          chat commands into things that actually happen on your screen.
         </p>
-        <code class="token">{{ token }}</code>
-        <button class="btn btn-secondary" type="button" @click="copyToken">
-          {{ copied ? 'Copied' : 'Copy token' }}
-        </button>
-        <p class="hint">
-          In the overlay: floating menu → <strong>Overlay Configuration</strong> → paste into the
-          device token field → <strong>Save &amp; Reconnect</strong>.
-        </p>
+        <div class="hero-actions">
+          <a
+            v-if="session === 'signed-out'"
+            class="btn btn-twitch btn-lg"
+            :href="API_ROUTES.TwitchStart"
+            >Sign in with Twitch</a
+          >
+          <a v-else-if="session === 'signed-in'" class="btn btn-primary btn-lg" href="#setup"
+            >Set it up</a
+          >
+          <a class="btn btn-secondary btn-lg" href="#features">See what it does</a>
+        </div>
       </div>
+
+      <figure class="preview">
+        <div class="preview-screen" aria-hidden="true">
+          <div class="preview-alert"><strong>New follower!</strong> Thanks for the follow</div>
+          <div class="preview-reels"><span>🍒</span><span>🍒</span><span>🍒</span></div>
+          <div class="preview-beans">
+            <span>🫘</span><span>🫘</span><span>💣</span><span>🫘</span><span>🫘</span>
+          </div>
+        </div>
+        <figcaption>Illustration, not a screenshot.</figcaption>
+      </figure>
+    </section>
+
+    <section class="disclaimer" aria-labelledby="disclaimer-heading">
+      <h2 id="disclaimer-heading">Heads up: this is unfinished software</h2>
+      <p>
+        The overlay is in early development. Expect bugs, rough edges, missing features and changes
+        that may break your setup. Some features need extra configuration inside the app, and only a
+        Windows build is available here. Try it off stream before you rely on it live.
+      </p>
+    </section>
+
+    <section id="features" aria-labelledby="features-heading">
+      <h2 id="features-heading" class="section-title">What it does</h2>
+      <ul class="feature-grid">
+        <li v-for="f in features" :key="f.title" class="card-panel feature">
+          <h3 class="feature-title">{{ f.title }}</h3>
+          <p class="feature-body">{{ f.body }}</p>
+        </li>
+      </ul>
+    </section>
+
+    <section id="setup" aria-labelledby="setup-heading">
+      <h2 id="setup-heading" class="section-title">Set it up in three steps</h2>
+
+      <p v-if="session === 'pending'" class="card-panel pending" aria-live="polite">
+        Checking your session…
+      </p>
+
+      <div v-else-if="session === 'signed-out'" class="card-panel locked">
+        <ol class="locked-steps">
+          <li v-for="step in steps" :key="step">{{ step }}</li>
+        </ol>
+        <p>
+          Sign in to unlock the download and pairing. It’s open to every streamer. After signing in,
+          choose <strong>Overlay</strong> in the menu to come back here.
+        </p>
+        <a class="btn btn-twitch btn-lg" :href="API_ROUTES.TwitchStart">Sign in with Twitch</a>
+      </div>
+
+      <OverlaySetup v-else />
     </section>
   </div>
 </template>
 
 <style scoped>
 .overlay-page {
-  max-width: 820px;
-  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
 }
-.panel {
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 2.5rem;
+  padding-top: 1.5rem;
+}
+.eyebrow {
+  display: inline-block;
+  margin-bottom: 1rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--nv-c-purple-a40);
+  border-radius: 999px;
+  background: var(--color-secondary-soft);
+  color: var(--color-link);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.hero-title {
+  font-size: clamp(2rem, 4.5vw, 3.1rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  margin-bottom: 1rem;
+}
+.hero-title .green {
+  font-weight: inherit;
+}
+.hero-lede {
+  max-width: 40rem;
+  margin-bottom: 1.75rem;
+  font-size: 1.15rem;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+/* ---------- Decorative preview ---------- */
+.preview {
+  margin: 0;
+}
+.preview-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  aspect-ratio: 16 / 10;
+  padding: 1rem;
+  overflow: hidden;
+  border: 1px solid var(--color-border-hover);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(160deg, var(--nv-c-purple-a20), var(--nv-c-green-a10));
+}
+.preview-alert {
+  padding: 0.4rem 0.9rem;
+  border: 1px solid var(--nv-c-purple-a40);
+  border-radius: var(--radius-sm);
   background: var(--color-background-soft);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  padding: 1.25rem 1.5rem;
-  margin-bottom: 1.5rem;
+  font-size: 0.85rem;
 }
-.panel-head {
+.preview-alert strong {
+  color: var(--color-link);
+  font-weight: 600;
+}
+.preview-reels {
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.5rem;
+  border: 1px solid var(--nv-c-green-a50);
+  border-radius: var(--radius-md);
+  background: var(--color-background-soft);
+  font-size: 1.5rem;
+}
+.preview-reels span {
+  padding: 0 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-background-mute);
+}
+.preview-beans {
+  display: flex;
+  gap: 0.8rem;
+  font-size: 1.3rem;
+}
+.preview-beans span:nth-child(odd) {
+  transform: translateY(-0.7rem) rotate(-25deg);
+}
+.preview-beans span:nth-child(even) {
+  transform: rotate(30deg);
+}
+.preview figcaption {
+  margin-top: 0.5rem;
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
   text-align: center;
 }
-.panel-head h1 {
-  font-weight: 500;
-  font-size: 2.4rem;
-  margin-bottom: 0.5rem;
-}
-.panel h2 {
-  margin: 0 0 1rem 0;
-  color: var(--color-heading);
-  font-size: 1.4rem;
-}
-.state {
-  color: var(--color-text);
-  opacity: 0.8;
-}
-.state.error {
-  color: var(--nv-c-error-light);
-  opacity: 1;
-  margin-top: 0.75rem;
-}
-.device {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  opacity: 1;
-}
-.muted {
-  opacity: 0.7;
-}
-.dot {
-  width: 0.6rem;
-  height: 0.6rem;
-  border-radius: 50%;
-  background: var(--color-border);
-  flex: 0 0 auto;
-}
-.dot.live {
-  background: var(--nv-c-green);
-}
-.warn {
-  color: var(--color-text);
-  opacity: 0.85;
-  margin: 0 0 1rem 0;
-  padding: 0.7rem 0.9rem;
-  border-radius: 8px;
+
+/* ---------- Sections ---------- */
+.disclaimer {
+  padding: 1.25rem 1.5rem;
   border: 1px solid var(--nv-c-amber-a35);
+  border-radius: var(--radius-md);
   background: var(--nv-c-amber-a08);
 }
-.warn.once {
-  border-color: var(--nv-c-red-a40);
-  background: var(--nv-c-red-a08);
+.disclaimer h2 {
+  margin-bottom: 0.4rem;
+  font-size: 1.15rem;
+  font-weight: 600;
 }
-.btn {
-  font: inherit;
-  cursor: pointer;
-  padding: 0.55rem 1rem;
-  border-radius: 8px;
-  border: 1px solid var(--nv-c-green-a50);
-  background: var(--nv-c-green-a12);
-  color: var(--nv-c-green);
-  transition: background-color 0.2s;
+.disclaimer p {
+  margin: 0;
+  max-width: 80ch;
 }
-.btn:hover:not(:disabled) {
-  background: var(--nv-c-green-a22);
+#features,
+#setup {
+  scroll-margin-top: calc(var(--shell-topbar-height) + 1rem);
 }
-.btn:disabled {
-  cursor: default;
-  opacity: 0.6;
+.section-title {
+  margin-bottom: 1rem;
+  font-size: 1.5rem;
+  font-weight: 600;
 }
-.btn-secondary {
-  border-color: var(--color-border);
-  background: var(--color-background-mute);
-  color: var(--color-text);
+.feature-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
 }
-/* The download control is an anchor (native file download) styled as a button. */
-.btn.download {
-  display: inline-block;
-  text-decoration: none;
+.card-panel.feature {
+  margin-top: 0;
+  padding: 1.25rem;
 }
-.token-box {
-  margin-top: 1.25rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--color-border);
+.feature-title {
+  margin-bottom: 0.4rem;
+  font-size: 1.05rem;
+  font-weight: 600;
 }
-.token {
-  display: block;
-  word-break: break-all;
-  user-select: all;
-  padding: 0.8rem 0.9rem;
-  margin-bottom: 0.75rem;
-  border-radius: 8px;
-  border: 1px solid var(--color-border);
-  background: var(--color-background-mute);
-  font-size: 0.95rem;
+.feature-body {
+  margin: 0;
+  color: var(--color-text-muted);
 }
-.hint {
-  margin: 0.75rem 0 0 0;
-  opacity: 0.75;
-  font-size: 0.9rem;
+.pending {
+  margin: 0;
+  color: var(--color-text-soft);
+  text-align: center;
+}
+.locked p {
+  max-width: 70ch;
+  margin: 1rem 0;
+}
+.locked strong {
+  font-weight: 600;
+  color: var(--color-heading);
+}
+.locked-steps {
+  margin: 0;
+  padding-left: 1.4rem;
+}
+.locked-steps li {
+  padding: 0.15rem 0;
+}
+.locked-steps li::marker {
+  color: var(--color-accent);
+  font-weight: 700;
+}
+@media (max-width: 900px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 0.5rem;
+  }
 }
 </style>

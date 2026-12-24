@@ -1,4 +1,4 @@
-// Hydration parity for the auth-dependent shell and homepage. The server
+// Hydration parity for the auth-dependent shell, homepage and overlay page. The server
 // renders with no session, while the browser resolves it (plugins/auth.client.ts)
 // before hydrating. onMounted never runs under renderToString, so rendering with
 // a resolved session gives exactly the client's first render, which must equal
@@ -17,7 +17,7 @@ const SERVER: Auth = { initialized: false, user: null }
 const SIGNED_OUT: Auth = { initialized: true, user: null }
 const SIGNED_IN: Auth = {
   initialized: true,
-  user: { twitch_display_name: 'Streamer1', overlay_access: true },
+  user: { twitch_display_name: 'Streamer1' },
 }
 
 async function render(file: string, { auth, path = '/', mounted = false }: Scenario) {
@@ -30,7 +30,7 @@ async function render(file: string, { auth, path = '/', mounted = false }: Scena
     useAuthStore: () => auth,
     useRoute: () => ({ path, fullPath: path }),
     useDashPanels: () => ({ activePanel, togglePanel() {}, selectPanel() {} }),
-    useHasOverlayAccess: () => Vue.computed(() => auth.user?.overlay_access === true),
+    useHead: () => {},
     navigateTo: async () => {},
     BUILD_VERSION: 'test',
   }
@@ -43,7 +43,15 @@ async function render(file: string, { auth, path = '/', mounted = false }: Scena
     },
   })
   const stubs = ['Logout', 'BotStats', 'BotOptInToggle', 'AutoShout', 'FishScore', 'DadResponses']
-  stubs.push('Promos', 'Stalk', 'BitsGoal', 'CurrencySettings', 'CustomCommands', 'CommandSettings')
+  stubs.push(
+    'OverlaySetup',
+    'Promos',
+    'Stalk',
+    'BitsGoal',
+    'CurrencySettings',
+    'CustomCommands',
+    'CommandSettings',
+  )
   for (const name of stubs) {
     app.component(name, { render: () => Vue.h('i', { 'data-stub': name }) })
   }
@@ -55,6 +63,7 @@ const rootClass = (html: string) => html.match(/<div class="([^"]*)"/)?.[1]?.spl
 
 const PAGE = 'pages/index.vue'
 const LAYOUT = 'layouts/default.vue'
+const OVERLAY = 'pages/overlay/index.vue'
 
 for (const [state, auth] of [
   ['signed out', SIGNED_OUT],
@@ -66,7 +75,23 @@ for (const [state, auth] of [
     assert.equal(await render(PAGE, { auth }), server)
   })
 
-  for (const path of ['/', '/commands', '/df']) {
+  test(`overlay: first client render matches the server (${state})`, async () => {
+    const server = await render(OVERLAY, { auth: SERVER, path: '/overlay' })
+    assert.ok(server.includes('id="overlay-heading"'), 'the showcase is server-rendered')
+    assert.ok(server.includes('Checking your session…'))
+    assert.ok(!server.includes('Sign in with Twitch'))
+    assert.ok(!server.includes('data-stub="OverlaySetup"'))
+    assert.equal(await render(OVERLAY, { auth, path: '/overlay' }), server)
+  })
+
+  test(`layout: the Overlay link is in the nav (${state})`, async () => {
+    for (const mounted of [false, true]) {
+      const html = await render(LAYOUT, { auth, path: '/overlay', mounted })
+      assert.match(html, /<a[^>]*href="\/overlay"[^>]*aria-current="page"/)
+    }
+  })
+
+  for (const path of ['/', '/commands', '/df', '/overlay']) {
     test(`layout: first client render matches the server (${state}, ${path})`, async () => {
       const server = await render(LAYOUT, { auth: SERVER, path })
       assert.ok(rootClass(server).includes('shell--public'))
@@ -83,6 +108,27 @@ test('homepage: swaps the placeholder for the real root after mount', async () =
   assert.deepEqual(rootClass(signedIn), ['dashboard'])
   const pending = await render(PAGE, { auth: SERVER, mounted: true })
   assert.deepEqual(rootClass(pending), ['auth-loading'])
+})
+
+test('overlay: signed out after mount offers sign-in and hides the setup steps', async () => {
+  const html = await render(OVERLAY, { auth: SIGNED_OUT, mounted: true })
+  assert.match(html, /<a class="btn btn-twitch btn-lg" href="\/api\/auth\/twitch\/start"/)
+  assert.ok(!html.includes('data-stub="OverlaySetup"'))
+  assert.ok(!html.includes('/api/overlay/download'))
+})
+
+test('overlay: signed in after mount shows the setup steps instead of sign-in', async () => {
+  const html = await render(OVERLAY, { auth: SIGNED_IN, mounted: true })
+  assert.ok(html.includes('data-stub="OverlaySetup"'))
+  assert.ok(!html.includes('Sign in with Twitch'))
+})
+
+test('overlay: the unfinished-software notice is always on the page', async () => {
+  for (const auth of [SERVER, SIGNED_OUT, SIGNED_IN]) {
+    for (const mounted of [false, true]) {
+      assert.match(await render(OVERLAY, { auth, mounted }), /this is unfinished software/)
+    }
+  }
 })
 
 test('layout: signed out after mount keeps the public shell and offers sign-in', async () => {
