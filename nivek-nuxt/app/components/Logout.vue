@@ -20,7 +20,7 @@ async function doLogout() {
 
 <template>
   <div class="logout-button">
-    <button :disabled="busy" @click="doLogout" class="btn btn-secondary" type="button">
+    <button :disabled="busy" @click="doLogout" class="btn btn-secondary btn-sm" type="button">
       {{ busy ? 'Logging out…' : 'Log out' }}
     </button>
     <small v-if="error" class="error" role="alert">{{ error }}</small>
@@ -34,6 +34,6 @@ async function doLogout() {
   gap: 0.5rem;
 }
 .error {
-  color: var(--nv-c-error-rose);
+  color: var(--color-error);
 }
 </style>

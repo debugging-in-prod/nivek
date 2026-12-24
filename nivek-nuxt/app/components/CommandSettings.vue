@@ -93,12 +93,12 @@ onMounted(load)
 </script>
 
 <template>
-  <h4 class="title">Command Settings</h4>
-  <p class="mb-2">
+  <h2 class="panel-title">Command Settings</h2>
+  <p class="panel-lede">
     Choose how the bot's built-in commands behave in your channel. "Default" keeps the bot-wide
     setting.
   </p>
-  <p class="mb-2 note">
+  <p class="panel-note">
     Your preferences are saved now; the bot will start applying per-channel settings in an upcoming
     update.
   </p>
@@ -106,18 +106,18 @@ onMounted(load)
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <p v-if="loading" class="empty">Loading…</p>
 
-  <ul v-else class="set-list list-group">
-    <li v-for="s in settings" :key="s.command_id" class="list-group-item">
+  <ul v-else class="item-list set-list">
+    <li v-for="s in settings" :key="s.command_id" class="set-item">
       <div class="set-head">
-        <code>{{ s.trigger }}</code>
-        <span v-if="isOverridden(s)" class="badge">customized</span>
-        <span v-if="savedId === s.command_id" class="saved">saved</span>
+        <code class="trigger">{{ s.trigger }}</code>
+        <span v-if="isOverridden(s)" class="badge-soft accent">customized</span>
+        <span v-if="savedId === s.command_id" class="status-saved" role="status">Saved</span>
         <div class="meta">{{ s.description }}</div>
       </div>
       <div v-if="drafts[s.command_id]" class="set-fields">
         <label
           >Enabled
-          <select v-model="drafts[s.command_id]!.enabled" class="form-control">
+          <select v-model="drafts[s.command_id]!.enabled" class="form-select form-select-sm">
             <option value="">Default ({{ s.default_enabled ? 'on' : 'off' }})</option>
             <option value="on">On</option>
             <option value="off">Off</option>
@@ -125,7 +125,7 @@ onMounted(load)
         </label>
         <label
           >Who can use it
-          <select v-model="drafts[s.command_id]!.min_role" class="form-control">
+          <select v-model="drafts[s.command_id]!.min_role" class="form-select form-select-sm">
             <option value="">Default ({{ s.default_min_role }})</option>
             <option v-for="r in ROLES" :key="r" :value="r">{{ r }}</option>
           </select>
@@ -135,17 +135,22 @@ onMounted(load)
           <input
             v-model="drafts[s.command_id]!.cooldown"
             type="number"
-            class="form-control"
+            class="form-control form-control-sm"
             :min="MIN_COOLDOWN"
             :max="MAX_COOLDOWN"
             :placeholder="`Default (${s.default_cooldown_secs})`"
           />
         </label>
-        <div class="set-actions">
-          <button class="btn btn-sm btn-success" :disabled="savingId !== null" @click="save(s)"
+        <div class="item-actions">
+          <button
+            type="button"
+            class="btn btn-sm btn-primary"
+            :disabled="savingId !== null"
+            @click="save(s)"
             >Save</button
           >
           <button
+            type="button"
             class="btn btn-sm btn-secondary"
             :disabled="savingId !== null || !isOverridden(s)"
             @click="reset(s)"
@@ -158,35 +163,24 @@ onMounted(load)
 </template>
 
 <style scoped>
-.title {
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.note {
-  font-size: 0.9rem;
-  opacity: 0.85;
-}
-.error {
-  color: var(--nv-c-error);
-}
-.saved {
-  font-size: 0.75rem;
-  opacity: 0.7;
-  margin-left: 0.4rem;
-}
 .set-list {
   max-height: 560px;
-  overflow-y: auto;
 }
-.set-list li {
-  background: inherit;
-  border-top: 0;
-  border-left: 0;
-  border-right: 0;
-  border-color: var(--color-text);
-  color: inherit;
+.set-list > li.set-item {
+  display: block;
 }
 .set-head {
-  margin-bottom: 0.4rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin-bottom: 0.6rem;
+}
+.set-head .meta {
+  flex-basis: 100%;
+}
+.trigger {
+  font-weight: 600;
 }
 .set-fields {
   display: flex;
@@ -196,31 +190,9 @@ onMounted(load)
 }
 .set-fields label {
   flex: 1 1 9rem;
+  font-size: 0.85rem;
 }
-.set-actions {
-  display: flex;
-  gap: 0.35rem;
-}
-.form-control {
-  background-color: unset;
-  border: 1px solid var(--nv-c-gray);
-  border-radius: 6px;
-  color: unset;
-  width: 100%;
-}
-select.form-control option {
-  color: initial;
-}
-.meta {
-  font-size: 0.8rem;
-  opacity: 0.6;
+.set-fields label > * {
   margin-top: 0.25rem;
-}
-.badge {
-  border: 1px solid var(--nv-c-gray);
-  border-radius: 6px;
-  padding: 0.1rem 0.4rem;
-  font-size: 0.7rem;
-  margin-left: 0.4rem;
 }
 </style>

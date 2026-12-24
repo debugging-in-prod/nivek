@@ -63,141 +63,90 @@ onMounted(() => {
 </script>
 
 <template>
-  <h4 class="title">!dad Responses</h4>
-  <div>
-    <p class="mb-2">
-      When someone types <code>!dad</code> in your chat, the bot replies with a random line from
-      your responses below (plus the shared defaults). You can also manage these from chat with
-      <code>!dad add &lt;text&gt;</code> and <code>!dad remove &lt;id&gt;</code> (broadcaster/mods).
-    </p>
+  <h2 class="panel-title">!dad Responses</h2>
+  <p class="panel-lede">
+    When someone types <code>!dad</code> in your chat, the bot replies with a random line from your
+    responses below (plus the shared defaults).
+  </p>
+  <p class="panel-note">
+    Broadcaster/mods can also manage these from chat with <code>!dad add &lt;text&gt;</code> and
+    <code>!dad remove &lt;id&gt;</code>.
+  </p>
 
-    <form @submit.prevent="addResponse()" class="mb-3 py-3">
-      <div class="form-group">
-        <label for="dadResponse">New Response</label>
-        <input
-          type="text"
-          class="form-control"
-          id="dadResponse"
-          v-model="newResponse"
-          placeholder="Enter a !dad response"
-          required
-        />
+  <form class="panel-form" @submit.prevent="addResponse()">
+    <div class="form-group">
+      <label for="dadResponse" class="form-label">New response</label>
+      <input
+        type="text"
+        class="form-control"
+        id="dadResponse"
+        v-model="newResponse"
+        placeholder="Enter a !dad response"
+        required
+      />
+    </div>
+    <button type="submit" class="btn btn-primary">Add response</button>
+  </form>
+
+  <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+  <h3 class="section-label">Your responses</h3>
+  <p v-if="loading" class="empty">Loading…</p>
+  <ul v-else class="item-list dad-list">
+    <li v-if="channelResponses.length === 0" class="empty">
+      No custom responses yet — add one above.
+    </li>
+    <li v-for="resp in channelResponses" :key="resp.id">
+      <div class="dad-body">
+        <div class="dad-text">{{ resp.response }}</div>
+        <div class="meta">#{{ resp.id }} · Used {{ resp.use_count }}×</div>
       </div>
-      <button type="submit" class="btn btn-primary mt-2">Add Response</button>
-    </form>
+      <div class="item-actions">
+        <button
+          v-if="!confirmingDelete[resp.id]"
+          type="button"
+          class="btn btn-sm btn-danger"
+          @click="confirmingDelete[resp.id] = true"
+        >
+          Remove
+        </button>
+        <template v-else>
+          <button type="button" class="btn btn-sm btn-danger" @click="removeResponse(resp.id)">
+            Yes, remove
+          </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-secondary"
+            @click="confirmingDelete[resp.id] = false"
+          >
+            Cancel
+          </button>
+        </template>
+      </div>
+    </li>
+  </ul>
 
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-
-    <h5 class="section-label">Your Responses</h5>
-    <p v-if="loading">Loading…</p>
-    <ul v-else class="dad-list list-group">
-      <li v-if="channelResponses.length === 0" class="list-group-item empty">
-        No custom responses yet — add one above.
-      </li>
-      <li
-        v-for="resp in channelResponses"
-        :key="resp.id"
-        class="list-group-item d-flex justify-content-between align-items-start"
-      >
-        <div>
-          <span>{{ resp.response }}</span>
-          <div class="meta">#{{ resp.id }} · Used {{ resp.use_count }}×</div>
-        </div>
-        <div class="text-end">
-          <div v-if="!confirmingDelete[resp.id]">
-            <button @click="confirmingDelete[resp.id] = true" class="btn btn-sm btn-danger">
-              Remove
-            </button>
-          </div>
-          <div v-else>
-            <button @click="removeResponse(resp.id)" class="btn btn-sm btn-success">YES</button>
-            <button @click="confirmingDelete[resp.id] = false" class="btn btn-sm btn-secondary">
-              NO
-            </button>
-          </div>
-        </div>
-      </li>
-    </ul>
-
-    <h5 class="section-label mt-4">Defaults (all channels)</h5>
-    <ul v-if="!loading" class="dad-list list-group">
-      <li
-        v-for="resp in globalResponses"
-        :key="resp.id"
-        class="list-group-item d-flex justify-content-between align-items-start global"
-      >
-        <div>
-          <span>{{ resp.response }}</span>
-          <div class="meta">Used {{ resp.use_count }}×</div>
-        </div>
-        <span class="badge">default</span>
-      </li>
-    </ul>
-  </div>
+  <h3 class="section-label">Defaults (all channels)</h3>
+  <ul v-if="!loading" class="item-list dad-list">
+    <li v-for="resp in globalResponses" :key="resp.id">
+      <div class="dad-body">
+        <div class="dad-text">{{ resp.response }}</div>
+        <div class="meta">Used {{ resp.use_count }}×</div>
+      </div>
+      <span class="badge-soft">default</span>
+    </li>
+  </ul>
 </template>
 
 <style scoped>
-.title {
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.section-label {
-  opacity: 0.8;
-  font-size: 0.95rem;
-}
 .dad-list {
   max-height: 400px;
-  overflow-y: auto;
 }
-.dad-list li {
-  background: inherit;
-  border-top: 0;
-  border-left: 0;
-  border-right: 0;
-  border-color: var(--color-text);
-  color: inherit;
+.dad-body {
+  flex: 1 1 60%;
+  min-width: 0;
 }
-.dad-list li.global {
-  opacity: 0.7;
-}
-.dad-list li.empty {
-  opacity: 0.6;
-  font-style: italic;
-}
-.meta {
-  font-size: 0.8rem;
-  opacity: 0.6;
-}
-.badge {
-  align-self: center;
-  border: 1px solid var(--nv-c-gray);
-  border-radius: 6px;
-  padding: 0.15rem 0.5rem;
-  font-size: 0.7rem;
-  opacity: 0.7;
-}
-.hidden {
-  display: none !important;
-}
-.form-control {
-  background-color: unset;
-  border: 0;
-  color: unset;
-}
-input.form-control::placeholder {
-  color: unset;
-  font-style: italic;
-  opacity: 0.6;
-}
-.btn.btn-primary {
-  background-color: transparent;
-  border: 1px solid var(--nv-c-gray);
-  color: inherit;
-}
-form {
-  border-top: 2px solid var(--nv-c-gray);
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.error {
-  color: var(--nv-c-error);
+.dad-text {
+  overflow-wrap: anywhere;
 }
 </style>

@@ -34,43 +34,50 @@ async function toggle(event: Event) {
 </script>
 
 <template>
-  <div class="optin">
-    <label class="switch-label" for="botOptIn">
+  <div class="optin" :class="{ 'is-on': optedIn }">
+    <div class="form-check form-switch m-0">
       <input
         id="botOptIn"
+        class="form-check-input"
         type="checkbox"
         role="switch"
         :checked="optedIn"
-        :aria-checked="optedIn"
         :disabled="saving || !auth.user"
+        aria-describedby="botOptInHint"
         @change="toggle"
       />
-      <span
-        >Bot in my chat: <strong>{{ optedIn ? 'On' : 'Off' }}</strong></span
+      <label class="form-check-label" for="botOptIn"
+        >Bot in my chat: <strong>{{ optedIn ? 'On' : 'Off' }}</strong></label
       >
-    </label>
-    <p v-if="error" class="error">{{ error }}</p>
+    </div>
+    <p id="botOptInHint" class="meta">
+      {{ optedIn ? 'peanutbudderbot is in your chat.' : 'Turn on to add the bot to your chat.' }}
+    </p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
   </div>
 </template>
 
 <style scoped>
 .optin {
-  margin-top: 0.5rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-mute);
 }
-.switch-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
+.optin.is-on {
+  border-color: var(--nv-c-green-a50);
+}
+.form-check-input {
+  width: 2.5rem;
+  height: 1.3rem;
   cursor: pointer;
 }
-.switch-label input {
-  width: 2.25rem;
-  height: 1.1rem;
-  accent-color: var(--nv-c-green);
+.form-check-label {
+  margin-left: 0.4rem;
   cursor: pointer;
 }
+.meta,
 .error {
-  color: var(--nv-c-error-light);
-  margin-top: 0.35rem;
+  margin: 0.25rem 0 0;
 }
 </style>

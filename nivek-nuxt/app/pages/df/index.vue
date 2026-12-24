@@ -565,7 +565,7 @@ canvas {
 
 .z-btn {
   background: var(--nv-c-gray-333);
-  color: var(--vt-c-white);
+  color: var(--nv-c-white);
   border: 1px solid var(--nv-c-gray-555);
   border-radius: 3px;
   padding: 0.25rem 0.6rem;
@@ -615,7 +615,7 @@ canvas {
   flex: 1;
   min-width: 0;
   background: var(--nv-c-gray-1a1a1a);
-  color: var(--vt-c-white);
+  color: var(--nv-c-white);
   border: 1px solid var(--nv-c-gray-555);
   border-radius: 3px;
   padding: 0.25rem 0.5rem;
@@ -650,7 +650,7 @@ canvas {
 }
 
 .coord-row .coord {
-  color: var(--vt-c-white);
+  color: var(--nv-c-white);
 }
 
 .coord-row .coord.muted {
@@ -685,7 +685,7 @@ canvas {
   overflow-y: auto;
 }
 .selected-list .coord {
-  color: var(--vt-c-white);
+  color: var(--nv-c-white);
   font-size: 0.85rem;
   padding: 0.1rem 0;
 }
@@ -748,7 +748,7 @@ canvas {
   background: var(--nv-c-gray-333);
   padding: 0 0.3rem;
   border-radius: 2px;
-  color: var(--vt-c-white);
+  color: var(--nv-c-white);
 }
 
 .note {

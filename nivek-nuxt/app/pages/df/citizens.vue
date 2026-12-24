@@ -247,7 +247,7 @@ header h1 {
   white-space: nowrap;
 }
 .citizen-table .name {
-  color: var(--vt-c-white);
+  color: var(--nv-c-white);
   font-weight: bold;
 }
 .citizen-table .num {

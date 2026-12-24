@@ -54,117 +54,131 @@ onMounted(() => {
 })
 </script>
 
-<!-- @TODO::template this better -->
 <template>
-  <h4 class="title pb-1 mb-4">Fishing</h4>
+  <h2 class="panel-title">Fishing</h2>
+  <p class="panel-lede">Fishing scores from your chat, and from you fishing in other chats.</p>
 
-  <p v-if="loading">Loading…</p>
+  <p v-if="loading" class="empty">Loading…</p>
   <p v-else-if="error" class="error" role="alert">{{ error }}</p>
 
   <!-- Loop over both As Channel and As Chatter -->
   <template v-else>
-    <div v-for="(fishScoresGroup, key) in fishScores" :key="key" class="fishermen mb-4">
-      <h5 class="mb-2">{{
+    <section v-for="(fishScoresGroup, key) in fishScores" :key="key" class="fishermen">
+      <h3 class="section-label">{{
         key === 'as_channel' ? 'Fishermen in your chat 🎣' : 'You fishing in chats 🎣🐟'
-      }}</h5>
+      }}</h3>
 
-      <div v-for="fishScore in fishScoresGroup" :key="fishScore.id" class="card-container">
-        <!-- Header Card -->
-        <div class="fisher-card shadow-sm" role="button" @click="toggleRow(fishScore.id)">
-          <div class="card-body text-center">
-            <div class="d-flex justify-content-between align-items-center">
-              <div class="text-start">
-                <p class="card-title h6 mb-0">
-                  <strong>{{ fishScore.chattername }}</strong>
-                  <small class="ps-2 fs-8 mt-1"
-                    >Fishing in
-                    <span class="green">#{{ fishScore.channelname }}'s</span> chat</small
-                  >
-                </p>
-              </div>
-              <div>
-                <p class="fw-bold mb-0"> Score: {{ fishScore.score }} </p>
-              </div>
-            </div>
+      <p v-if="fishScoresGroup.length === 0" class="empty">No fishing yet.</p>
+      <ul v-else class="item-list fisher-list">
+        <li v-for="fishScore in fishScoresGroup" :key="fishScore.id" class="fisher">
+          <button
+            type="button"
+            class="fisher-toggle"
+            :aria-expanded="expandedRows[fishScore.id] ? 'true' : 'false'"
+            :aria-controls="`fish-${key}-${fishScore.id}`"
+            @click="toggleRow(fishScore.id)"
+          >
+            <span class="fisher-who">
+              <strong>{{ fishScore.chattername }}</strong>
+              <span class="meta"
+                >fishing in <span class="green">#{{ fishScore.channelname }}</span></span
+              >
+            </span>
+            <span class="fisher-score">Score: {{ fishScore.score }}</span>
+          </button>
+
+          <div
+            v-show="expandedRows[fishScore.id]"
+            :id="`fish-${key}-${fishScore.id}`"
+            class="table-responsive fisher-detail"
+          >
+            <table class="table table-sm align-middle fish-table">
+              <thead>
+                <tr>
+                  <th scope="col">Fish</th>
+                  <th scope="col" class="text-center">Qty</th>
+                  <th scope="col" class="text-center">Value</th>
+                  <th scope="col" class="text-center">Total points</th>
+                  <th scope="col">Rarity</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(groupedFish, name) in groupFishByName(fishScore.fish)" :key="name">
+                  <td>{{ name }}</td>
+                  <td class="text-center">
+                    <span class="badge-soft accent">×{{ groupedFish.count }}</span>
+                  </td>
+                  <td class="text-center">{{ groupedFish.value }} pts</td>
+                  <td class="text-center fw-bold green">
+                    {{ groupedFish.count * groupedFish.value }}
+                  </td>
+                  <td>{{ groupedFish.scarcity }}</td>
+                </tr>
+                <tr v-if="Object.keys(groupFishByName(fishScore.fish)).length === 0">
+                  <td colspan="5" class="text-center empty py-3">
+                    No fish caught yet. Time to cast a line!
+                  </td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th colspan="3" scope="row">Grand total</th>
+                  <th class="text-center green">{{ fishScore.score }}</th>
+                  <th></th>
+                </tr>
+              </tfoot>
+            </table>
           </div>
-        </div>
-
-        <div class="table-responsive" v-show="expandedRows[fishScore.id]">
-          <table class="table table-hover align-middle fisher-card-content">
-            <thead>
-              <tr>
-                <th><strong>Fish</strong></th>
-                <th class="text-center"><strong>Qty</strong></th>
-                <th class="text-center"><strong>Value</strong></th>
-                <th class="text-center"><strong>Total Points</strong></th>
-                <th><strong>Rarity</strong></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(groupedFish, name) in groupFishByName(fishScore.fish)" :key="name">
-                <td>{{ name }}</td>
-                <td class="text-center fw-bold">
-                  <span class="badge bg-success fs-6">×{{ groupedFish.count }}</span>
-                </td>
-                <td class="text-center">{{ groupedFish.value }} pts</td>
-                <td class="text-center fw-bold text-primary">
-                  {{ groupedFish.count * groupedFish.value }}
-                </td>
-                <td>
-                  <span>
-                    {{ groupedFish.scarcity }}
-                  </span>
-                </td>
-              </tr>
-              <tr v-if="Object.keys(groupFishByName(fishScore.fish)).length === 0">
-                <td colspan="5" class="text-center py-4">
-                  No fish caught yet. Time to cast a line!
-                </td>
-              </tr>
-            </tbody>
-            <tfoot>
-              <tr>
-                <th colspan="3">Grand Total</th>
-                <th class="text-center text-primary fw-bold">
-                  {{ fishScore.score }}
-                </th>
-                <th></th>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
-    </div>
+        </li>
+      </ul>
+    </section>
   </template>
 </template>
 
 <style scoped>
-.title {
-  border-bottom: 2px solid var(--nv-c-gray);
+.fisher-list > li.fisher {
+  display: block;
+  padding: 0;
 }
-.fisher-card:hover {
-  background-color: var(--nv-c-gray-646464);
+.fisher-toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  width: 100%;
+  padding: 0.8rem 1rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
-.bi-fish::before {
-  font-weight: 900 !important;
+.fisher-toggle:hover {
+  background: var(--color-background-mute);
 }
-.list-group-item {
-  background: unset;
-  color: unset;
+.fisher-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
 }
-.hidden {
-  display: none !important;
+.fisher-score {
+  font-weight: 600;
+  color: var(--color-heading);
 }
-
-.fishermen .fisher-card-content.table {
-  --bs-table-bg: unset;
-  --bs-table-color: unset;
+.fisher-detail {
+  padding: 0 1rem 0.75rem;
 }
-.table-hover > tbody > tr:hover > * {
-  --bs-table-color-state: unset;
+.fish-table {
+  --bs-table-bg: transparent;
+  --bs-table-color: var(--color-text);
+  --bs-table-border-color: var(--color-border);
+  margin: 0;
 }
-.error {
-  color: var(--nv-c-error);
+.fish-table th {
+  color: var(--color-text-muted);
+  font-weight: 600;
 }
 </style>

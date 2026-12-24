@@ -80,19 +80,19 @@ onMounted(() => {
 </script>
 
 <template>
-  <h4 class="title">Bits Goal</h4>
+  <h2 class="panel-title">Bits Goal</h2>
   <div>
-    <p class="mb-2">
+    <p class="panel-lede">
       Set one Bits target for your channel. Every cheer, power-up and Bits extension purchase counts
       toward it, your overlay shows the progress, and the effect fires once when it's reached.
     </p>
-    <p class="mb-2 chat-shortcuts">
+    <p class="panel-note">
       Mods can also manage it from chat: <code>!goal</code>,
       <code>!goal 500 chaos Chaos Mode</code> and <code>!goal cancel</code>. Nothing here posts to
       chat.
     </p>
 
-    <p v-if="error" class="empty error" role="alert">{{ error }}</p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="loading" class="empty">Loading…</p>
 
     <div v-else-if="goal" class="current">
@@ -144,7 +144,7 @@ onMounted(() => {
           </template>
           <template v-else>
             <span class="meta">Cancel this goal? Bits stop counting toward it.</span>
-            <button class="btn btn-sm btn-success" :disabled="saving" @click="removeGoal"
+            <button class="btn btn-sm btn-danger" :disabled="saving" @click="removeGoal"
               >YES</button
             >
             <button class="btn btn-sm btn-secondary" @click="confirmingCancel = false">NO</button>
@@ -155,7 +155,7 @@ onMounted(() => {
     </div>
     <p v-else class="empty">No goal is running — start one below.</p>
 
-    <form v-if="!loading && !isActive" class="mt-3 py-3" @submit.prevent="createGoal()">
+    <form v-if="!loading && !isActive" class="panel-form" @submit.prevent="createGoal()">
       <div class="form-group">
         <label for="goalTarget">Bits target</label>
         <input
@@ -195,56 +195,20 @@ onMounted(() => {
           required
         />
       </div>
-      <button type="submit" class="btn btn-primary mt-2" :disabled="saving">Start goal</button>
+      <button type="submit" class="btn btn-primary" :disabled="saving">Start goal</button>
     </form>
   </div>
 </template>
 
 <style scoped>
-.title {
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.chat-shortcuts {
-  font-size: 0.9rem;
-  opacity: 0.85;
-}
-.form-control {
-  background-color: unset;
-  border: 1px solid var(--nv-c-gray);
-  border-radius: 6px;
-  color: unset;
-  width: 100%;
-}
-.form-control::placeholder {
-  color: unset;
-  font-style: italic;
-  opacity: 0.6;
-}
-.btn.btn-primary {
-  background-color: transparent;
-  border: 1px solid var(--nv-c-gray);
-  color: inherit;
-}
-form {
-  border-top: 2px solid var(--nv-c-gray);
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.form-group {
-  margin-bottom: 0.5rem;
-}
-.empty {
-  opacity: 0.6;
-  font-style: italic;
-}
-.empty.error {
-  opacity: 1;
-  font-style: normal;
-  color: var(--nv-c-error-light);
-}
 .current {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.5rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-soft);
 }
 .current-head {
   display: flex;
@@ -257,19 +221,22 @@ form {
 }
 .badge-status {
   font-size: 0.75rem;
-  border: 1px solid var(--nv-c-gray);
+  font-weight: 600;
+  color: var(--color-accent);
+  border: 1px solid var(--nv-c-green-a50);
   border-radius: 999px;
   padding: 0 0.5rem;
 }
 .progress-track {
   height: 0.9rem;
-  border: 1px solid var(--nv-c-gray);
+  background: var(--color-background-mute);
+  border: 1px solid var(--color-border-hover);
   border-radius: 999px;
   overflow: hidden;
 }
 .progress-fill {
   height: 100%;
-  background: var(--nv-c-green);
+  background: var(--color-accent);
   transition: width 0.3s ease;
 }
 .top-head {
@@ -278,10 +245,6 @@ form {
 .top ol {
   margin: 0;
   padding-left: 1.25rem;
-}
-.meta {
-  font-size: 0.8rem;
-  opacity: 0.6;
 }
 .actions {
   display: flex;

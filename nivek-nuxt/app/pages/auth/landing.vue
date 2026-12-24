@@ -41,24 +41,25 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="auth-landing" aria-live="polite">
-    <p v-if="!error">Finishing secure sign-in…</p>
+  <section class="auth-landing card-panel" aria-live="polite">
+    <p v-if="!error" class="m-0">Finishing secure sign-in…</p>
     <div v-else>
-      <h2 class="red">Sign-in failed</h2>
+      <h1 class="red">Sign-in failed</h1>
       <p>{{ error }}</p>
-      <p><a :href="API_ROUTES.TwitchStart">Try again</a></p>
+      <a class="btn btn-twitch" :href="API_ROUTES.TwitchStart">Try again with Twitch</a>
     </div>
-  </main>
+  </section>
 </template>
 
 <style scoped>
 .auth-landing {
   max-width: 560px;
-  margin: 4rem auto;
-  padding: 1rem;
+  margin: 3rem auto;
   text-align: center;
 }
 .red {
-  color: var(--nv-c-error-rose);
+  color: var(--color-error);
+  font-size: 1.5rem;
+  font-weight: 600;
 }
 </style>

@@ -1,22 +1,369 @@
 @import './base.css';
 
-.app-wrapper {
-  max-width: 1920px;
-  margin: 0 auto;
-  padding: 2rem;
-  font-weight: normal;
+/*
+ * Site design system. Loaded after Bootstrap (nuxt.config.ts), so equal
+ * specificity wins. <html data-bs-theme="dark"> (app.vue) puts Bootstrap's own
+ * components in dark mode; the block below maps its variables onto ours.
+ */
+[data-bs-theme='dark'] {
+  --bs-body-bg: var(--color-background);
+  --bs-body-color: var(--color-text);
+  --bs-emphasis-color: var(--color-heading);
+  --bs-heading-color: var(--color-heading);
+  --bs-secondary-color: var(--color-text-muted);
+  --bs-secondary-bg: var(--color-background-mute);
+  --bs-tertiary-bg: var(--color-background-soft);
+  --bs-border-color: var(--color-border);
+  --bs-link-color: var(--color-link);
+  --bs-link-color-rgb: var(--nv-c-purple-light-rgb);
+  --bs-link-hover-color: var(--color-link-hover);
+  --bs-link-hover-color-rgb: var(--nv-c-white-rgb);
+  --bs-code-color: var(--nv-c-green-light);
+  --bs-primary: var(--color-accent);
+  --bs-primary-rgb: var(--nv-c-green-rgb);
+  --bs-success-rgb: var(--nv-c-green-rgb);
+  --bs-focus-ring-color: var(--nv-c-purple-a40);
+  --bs-form-invalid-color: var(--color-error);
+  --bs-form-invalid-border-color: var(--color-error);
 }
 
-a,
-.green {
+body {
+  background: var(--color-background);
+  color: var(--color-text);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  color: var(--color-heading);
+}
+
+a {
+  color: var(--color-link);
   text-decoration: none;
-  color: var(--nv-c-green);
-  transition: 0.4s;
-  padding: 3px;
+  text-underline-offset: 0.2em;
+  transition: color 0.15s;
+}
+a:hover {
+  color: var(--color-link-hover);
+  text-decoration: underline;
+}
+.green {
+  color: var(--color-accent);
 }
 
-@media (hover: hover) {
-  a:hover {
-    background-color: var(--nv-c-green-a20);
+/* Keyboard focus: one clear ring everywhere, never on mouse click. */
+:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+.btn:focus-visible,
+.form-control:focus-visible,
+.form-select:focus-visible,
+.form-check-input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -100px;
+  z-index: 1000;
+  padding: 0.6rem 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-secondary);
+  color: var(--color-secondary-contrast);
+  font-weight: 600;
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 0.75rem;
+  color: var(--color-secondary-contrast);
+  text-decoration: none;
+}
+
+.visually-hidden-focusable:not(:focus):not(:focus-within),
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+code {
+  color: var(--nv-c-green-light);
+}
+
+/* ---------- Buttons ---------- */
+.btn {
+  --bs-btn-font-weight: 600;
+  --bs-btn-border-radius: var(--radius-sm);
+  --bs-btn-padding-x: 0.95rem;
+  --bs-btn-padding-y: 0.45rem;
+  --bs-btn-disabled-opacity: 0.55;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s;
+}
+.btn-sm {
+  --bs-btn-padding-x: 0.65rem;
+  --bs-btn-padding-y: 0.25rem;
+  --bs-btn-font-size: 0.85rem;
+}
+.btn-lg {
+  --bs-btn-padding-x: 1.4rem;
+  --bs-btn-padding-y: 0.7rem;
+  --bs-btn-font-size: 1.05rem;
+  --bs-btn-border-radius: var(--radius-md);
+}
+
+/* Primary: brand green, dark text. */
+.btn-primary,
+.btn-success {
+  --bs-btn-color: var(--color-accent-contrast);
+  --bs-btn-bg: var(--color-accent);
+  --bs-btn-border-color: var(--color-accent);
+  --bs-btn-hover-color: var(--color-accent-contrast);
+  --bs-btn-hover-bg: var(--color-accent-hover);
+  --bs-btn-hover-border-color: var(--color-accent-hover);
+  --bs-btn-active-color: var(--color-accent-contrast);
+  --bs-btn-active-bg: var(--color-accent-hover);
+  --bs-btn-active-border-color: var(--color-accent-hover);
+  --bs-btn-disabled-color: var(--color-accent-contrast);
+  --bs-btn-disabled-bg: var(--color-accent);
+  --bs-btn-disabled-border-color: var(--color-accent);
+}
+
+/* Twitch: purple, white text. Sign-in CTAs and secondary emphasis. */
+.btn-twitch {
+  --bs-btn-color: var(--color-secondary-contrast);
+  --bs-btn-bg: var(--color-secondary);
+  --bs-btn-border-color: var(--color-secondary);
+  --bs-btn-hover-color: var(--color-secondary-contrast);
+  --bs-btn-hover-bg: var(--color-secondary-hover);
+  --bs-btn-hover-border-color: var(--color-secondary-hover);
+  --bs-btn-active-color: var(--color-secondary-contrast);
+  --bs-btn-active-bg: var(--color-secondary-hover);
+  --bs-btn-active-border-color: var(--color-secondary-hover);
+  --bs-btn-disabled-color: var(--color-secondary-contrast);
+  --bs-btn-disabled-bg: var(--color-secondary);
+  --bs-btn-disabled-border-color: var(--color-secondary);
+}
+.btn-outline-twitch {
+  --bs-btn-color: var(--color-link);
+  --bs-btn-bg: transparent;
+  --bs-btn-border-color: var(--nv-c-purple-a40);
+  --bs-btn-hover-color: var(--color-link-hover);
+  --bs-btn-hover-bg: var(--nv-c-purple-a20);
+  --bs-btn-hover-border-color: var(--color-link);
+  --bs-btn-active-color: var(--color-link-hover);
+  --bs-btn-active-bg: var(--nv-c-purple-a20);
+  --bs-btn-active-border-color: var(--color-link);
+  --bs-btn-disabled-color: var(--color-link);
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-border-color: var(--nv-c-purple-a40);
+}
+
+/* Secondary: quiet neutral, for cancel/pause/log out. */
+.btn-secondary {
+  --bs-btn-color: var(--color-text);
+  --bs-btn-bg: var(--color-background-mute);
+  --bs-btn-border-color: var(--color-border-hover);
+  --bs-btn-hover-color: var(--color-heading);
+  --bs-btn-hover-bg: var(--color-border);
+  --bs-btn-hover-border-color: var(--color-text-muted);
+  --bs-btn-active-color: var(--color-heading);
+  --bs-btn-active-bg: var(--color-border);
+  --bs-btn-active-border-color: var(--color-text-muted);
+  --bs-btn-disabled-color: var(--color-text);
+  --bs-btn-disabled-bg: var(--color-background-mute);
+  --bs-btn-disabled-border-color: var(--color-border);
+}
+
+/* Danger: destructive actions, outlined so it never shouts. */
+.btn-danger {
+  --bs-btn-color: var(--color-error);
+  --bs-btn-bg: transparent;
+  --bs-btn-border-color: var(--color-error);
+  --bs-btn-hover-color: var(--color-heading);
+  --bs-btn-hover-bg: var(--nv-c-red-a15);
+  --bs-btn-hover-border-color: var(--color-error);
+  --bs-btn-active-color: var(--color-heading);
+  --bs-btn-active-bg: var(--nv-c-red-a15);
+  --bs-btn-active-border-color: var(--color-error);
+  --bs-btn-disabled-color: var(--color-error);
+  --bs-btn-disabled-bg: transparent;
+  --bs-btn-disabled-border-color: var(--color-error);
+}
+
+/* ---------- Form controls ---------- */
+.form-control,
+.form-select {
+  background-color: var(--color-background);
+  border: 1px solid var(--color-border-hover);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+}
+.form-control:focus,
+.form-select:focus {
+  background-color: var(--color-background);
+  border-color: var(--color-link);
+  color: var(--color-heading);
+  box-shadow: 0 0 0 0.2rem var(--nv-c-purple-a20);
+}
+.form-control::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+select.form-control option,
+.form-select option {
+  background: var(--color-background-mute);
+  color: var(--color-text);
+}
+.form-check-input:checked {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+}
+label,
+.form-label {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.form-group {
+  margin-bottom: 0.75rem;
+}
+
+/* ---------- Cards and panels ---------- */
+.card-panel {
+  background: var(--color-background-soft);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  padding: 1.5rem;
+}
+.card-panel + .card-panel {
+  margin-top: 1.5rem;
+}
+
+/* Shared anatomy for the dashboard settings panels. */
+.panel-title {
+  font-size: 1.35rem;
+  font-weight: 600;
+  margin: 0 0 0.5rem 0;
+  color: var(--color-heading);
+}
+.panel-lede {
+  color: var(--color-text);
+  margin-bottom: 0.5rem;
+  max-width: 70ch;
+}
+.panel-note {
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+  margin-bottom: 0.5rem;
+  max-width: 70ch;
+}
+.panel-form {
+  background: var(--color-background-mute);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.1rem;
+  margin: 1rem 0 1.25rem;
+}
+.section-label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  margin: 1.25rem 0 0.5rem;
+}
+.meta {
+  font-size: 0.82rem;
+  color: var(--color-text-muted);
+}
+.empty {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+.error {
+  color: var(--color-error);
+}
+.badge-soft {
+  display: inline-block;
+  border: 1px solid var(--color-border-hover);
+  border-radius: 999px;
+  padding: 0.05rem 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-text-muted);
+  background: var(--color-background-mute);
+  vertical-align: middle;
+}
+.badge-soft.accent {
+  border-color: var(--nv-c-green-a50);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.status-saved {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--color-accent);
+}
+
+/* Item lists inside panels (chatters, responses, commands, …). */
+.item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow-y: auto;
+}
+.item-list > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.75rem 1rem;
+  padding: 0.8rem 1rem;
+  background: var(--color-background-soft);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text);
+}
+.item-list > li:last-child {
+  border-bottom: 0;
+}
+.item-list > li.is-muted > :first-child {
+  opacity: 0.7;
+}
+.item-list > li.empty {
+  display: block;
+}
+.item-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }
