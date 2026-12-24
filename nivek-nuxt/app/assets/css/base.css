@@ -1,34 +1,12 @@
-/* color palette from <https://github.com/vuejs/theme> */
-:root {
-  --vt-c-white: #ffffff;
-  --vt-c-white-soft: #f8f8f8;
-  --vt-c-white-mute: #f2f2f2;
-
-  --vt-c-black: #181818;
-  --vt-c-black-soft: #222222;
-  --vt-c-black-mute: #282828;
-
-  --vt-c-indigo: #2c3e50;
-
-  --vt-c-divider-light-1: rgba(60, 60, 60, 0.29);
-  --vt-c-divider-light-2: rgba(60, 60, 60, 0.12);
-  --vt-c-divider-dark-1: rgba(84, 84, 84, 0.65);
-  --vt-c-divider-dark-2: rgba(84, 84, 84, 0.48);
-
-  --vt-c-text-light-1: var(--vt-c-indigo);
-  --vt-c-text-light-2: rgba(60, 60, 60, 0.66);
-  --vt-c-text-dark-1: var(--vt-c-white);
-  --vt-c-text-dark-2: rgba(235, 235, 235, 0.64);
-}
-
 /*
- * Fixed project palette. These have the same value in light and dark mode:
- * never redefine them in the prefers-color-scheme block below. Components use
- * these (or the semantic variables) instead of hex/rgb/hsl literals.
+ * Fixed project palette. Components use these (or, preferably, the semantic
+ * variables further down) instead of hex/rgb/hsl literals. Go blue is
+ * deliberately absent: brand green is the primary accent and Twitch purple the
+ * secondary one (tests/theme.test.ts guards this).
  */
 :root {
   /* brand green and its translucent tints */
-  --nv-c-green: hsla(160, 100%, 37%, 1);
+  --nv-c-green: #00bd7e; /* hsl(160, 100%, 37%) */
   --nv-c-green-a10: hsla(160, 100%, 37%, 0.1);
   --nv-c-green-a12: hsla(160, 100%, 37%, 0.12);
   --nv-c-green-a15: hsla(160, 100%, 37%, 0.15);
@@ -36,18 +14,45 @@
   --nv-c-green-a22: hsla(160, 100%, 37%, 0.22);
   --nv-c-green-a50: hsla(160, 100%, 37%, 0.5);
 
+  /* Twitch purple (secondary accent) and accessible tints. #9146ff carries
+     white text at AA; use --nv-c-purple-light for purple text on dark. */
+  --nv-c-purple: #9146ff;
+  --nv-c-purple-dark: #772ce8;
+  --nv-c-purple-light: #bf94ff;
+  --nv-c-purple-a12: rgba(145, 70, 255, 0.12);
+  --nv-c-purple-a20: rgba(145, 70, 255, 0.2);
+  --nv-c-purple-a40: rgba(145, 70, 255, 0.4);
+  /* bare r, g, b triples for Bootstrap's *-rgb variables */
+  --nv-c-purple-light-rgb: 191, 148, 255;
+  --nv-c-green-rgb: 0, 189, 126;
+  --nv-c-white-rgb: 255, 255, 255;
+
+  /* brand green, solid states for filled buttons */
+  --nv-c-green-light: #1fd396;
+
   /* other accents */
-  --nv-c-blue-l55: hsla(200, 90%, 55%, 1);
-  --nv-c-blue-l50-a12: hsla(200, 90%, 50%, 0.12);
   --nv-c-amber-a35: hsla(35, 90%, 55%, 0.35);
   --nv-c-amber-a08: hsla(35, 90%, 55%, 0.08);
   --nv-c-red-a40: hsla(0, 80%, 60%, 0.4);
   --nv-c-red-a08: hsla(0, 80%, 60%, 0.08);
 
-  /* error text */
-  --nv-c-error: #e5484d;
-  --nv-c-error-rose: #e06c75;
-  --nv-c-error-light: #e66;
+  /* error text: all three meet WCAG AA on the dark surfaces below */
+  --nv-c-error: #ff6b6b;
+  --nv-c-error-rose: #ff7a85;
+  --nv-c-error-light: #ff7b7b;
+  --nv-c-red-a15: rgba(255, 107, 107, 0.15);
+
+  /* dark dashboard surfaces and text */
+  --nv-c-white: #fff;
+  --nv-c-ink-900: #0f1115;
+  --nv-c-ink-800: #171a20;
+  --nv-c-ink-700: #1f232b;
+  --nv-c-ink-600: #2c313b;
+  --nv-c-ink-500: #3d4350;
+  --nv-c-text-100: #f5f6f8;
+  --nv-c-text-200: #e3e6ec;
+  --nv-c-text-400: #a3abb9;
+  --nv-c-shadow: rgba(0, 0, 0, 0.35);
 
   /* neutrals (named by value) */
   --nv-c-black: #000;
@@ -102,36 +107,52 @@
   --nv-c-df-stockpile-label: #cfe2ff;
   --nv-c-df-stockpile-swatch: #3c6496;
   --nv-c-df-grid: rgba(0, 0, 0, 0.15);
-  --nv-c-df-glyph: var(--vt-c-white);
+  --nv-c-df-glyph: var(--nv-c-white);
 }
 
-/* semantic color variables for this project */
+/*
+ * Semantic variables. The site is a single dark dashboard theme (no light
+ * mode), so these are defined once. Components use these first and fall back
+ * to the fixed palette above only for one-off accents.
+ */
 :root {
-  --color-background: var(--vt-c-white);
-  --color-background-soft: var(--vt-c-white-soft);
-  --color-background-mute: var(--vt-c-white-mute);
+  color-scheme: dark;
 
-  --color-border: var(--vt-c-divider-light-2);
-  --color-border-hover: var(--vt-c-divider-light-1);
+  --color-background: var(--nv-c-ink-900);
+  --color-background-soft: var(--nv-c-ink-800);
+  --color-background-mute: var(--nv-c-ink-700);
 
-  --color-heading: var(--vt-c-text-light-1);
-  --color-text: var(--vt-c-text-light-1);
+  --color-border: var(--nv-c-ink-600);
+  --color-border-hover: var(--nv-c-ink-500);
 
+  --color-heading: var(--nv-c-text-100);
+  --color-text: var(--nv-c-text-200);
+  /* muted labels, captions and placeholders: AA on every surface above */
+  --color-text-muted: var(--nv-c-text-400);
+  --color-text-soft: var(--nv-c-text-400);
+
+  --color-accent: var(--nv-c-green);
+  --color-accent-hover: var(--nv-c-green-light);
+  --color-accent-contrast: var(--nv-c-ink-900);
+  --color-accent-soft: var(--nv-c-green-a12);
+
+  --color-secondary: var(--nv-c-purple);
+  --color-secondary-hover: var(--nv-c-purple-dark);
+  --color-secondary-contrast: var(--nv-c-white);
+  --color-secondary-soft: var(--nv-c-purple-a12);
+
+  --color-link: var(--nv-c-purple-light);
+  --color-link-hover: var(--nv-c-white);
+  --color-focus-ring: var(--nv-c-purple-light);
+  --color-error: var(--nv-c-error);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --shadow-card: 0 1px 2px var(--nv-c-shadow);
+  --shell-sidebar-width: 248px;
+  --shell-topbar-height: 60px;
   --section-gap: 160px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-background: var(--vt-c-black);
-    --color-background-soft: var(--vt-c-black-soft);
-    --color-background-mute: var(--vt-c-black-mute);
-
-    --color-border: var(--vt-c-divider-dark-2);
-    --color-border-hover: var(--vt-c-divider-dark-1);
-
-    --color-heading: var(--vt-c-text-dark-1);
-    --color-text: var(--vt-c-text-dark-2);
-  }
 }
 
 *,
@@ -146,9 +167,6 @@ body {
   min-height: 100vh;
   color: var(--color-text);
   background: var(--color-background);
-  transition:
-    color 0.5s,
-    background-color 0.5s;
   line-height: 1.6;
   font-family:
     Inter,

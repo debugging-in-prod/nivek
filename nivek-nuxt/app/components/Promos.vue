@@ -138,151 +138,130 @@ onMounted(() => {
 </script>
 
 <template>
-  <h4 class="title">Recurring Messages</h4>
-  <div>
-    <p class="mb-2">
-      Set messages the bot re-posts in your chat on a timer while you're live — a Discord link,
-      social handles, whatever. You can also add one from chat (broadcaster/mods):
-      <code>!newpromo 30m Join my discord! https://discord.gg/...</code>
-    </p>
-    <p class="mb-2 chat-shortcuts">
-      From chat, broadcaster/mods can also manage the most recently updated message without opening
-      the dashboard: <code>!newpromo edit-last 20m New text here</code> replaces it, and
-      <code>!newpromo delete-last</code> removes it.
-    </p>
+  <h2 class="panel-title">Recurring Messages</h2>
+  <p class="panel-lede">
+    Set messages the bot re-posts in your chat on a timer while you're live — a Discord link, social
+    handles, whatever. You can also add one from chat (broadcaster/mods):
+    <code>!newpromo 30m Join my discord! https://discord.gg/...</code>
+  </p>
+  <p class="panel-note">
+    From chat, broadcaster/mods can also manage the most recently updated message without opening
+    the dashboard: <code>!newpromo edit-last 20m New text here</code> replaces it, and
+    <code>!newpromo delete-last</code> removes it.
+  </p>
 
-    <form @submit.prevent="addPromo()" class="mb-3 py-3">
-      <div class="form-group">
-        <label for="promoMessage">Message</label>
-        <textarea
-          id="promoMessage"
-          class="form-control"
-          v-model="newMessage"
-          rows="2"
-          placeholder="Enter the message to repeat"
-          maxlength="500"
-          required
-        ></textarea>
-      </div>
-      <div class="form-group interval-group">
-        <label for="promoMinutes">Every</label>
-        <input
-          id="promoMinutes"
-          type="number"
-          class="form-control minutes"
-          v-model.number="newMinutes"
-          :min="MIN_MINUTES"
-          :max="MAX_MINUTES"
-        />
-        <span>minutes</span>
-      </div>
-      <button type="submit" class="btn btn-primary mt-2">Add Message</button>
-    </form>
+  <form class="panel-form" @submit.prevent="addPromo()">
+    <div class="form-group">
+      <label for="promoMessage" class="form-label">Message</label>
+      <textarea
+        id="promoMessage"
+        class="form-control"
+        v-model="newMessage"
+        rows="2"
+        placeholder="Enter the message to repeat"
+        maxlength="500"
+        required
+      ></textarea>
+    </div>
+    <div class="form-group interval-group">
+      <label for="promoMinutes">Every</label>
+      <input
+        id="promoMinutes"
+        type="number"
+        class="form-control minutes"
+        v-model.number="newMinutes"
+        :min="MIN_MINUTES"
+        :max="MAX_MINUTES"
+      />
+      <span>minutes</span>
+    </div>
+    <button type="submit" class="btn btn-primary">Add message</button>
+  </form>
 
-    <h5 class="section-label">Your Messages</h5>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="loading" class="empty">Loading…</p>
-    <ul v-else class="promo-list list-group">
-      <li v-if="promos.length === 0" class="list-group-item empty">
-        No recurring messages yet — add one above.
-      </li>
+  <h3 class="section-label">Your messages</h3>
+  <p v-if="error" class="error" role="alert">{{ error }}</p>
+  <p v-if="loading" class="empty">Loading…</p>
+  <ul v-else class="item-list promo-list">
+    <li v-if="promos.length === 0" class="empty">No recurring messages yet — add one above.</li>
 
-      <li v-for="p in promos" :key="p.id" class="list-group-item" :class="{ disabled: !p.enabled }">
-        <!-- View mode -->
-        <template v-if="!editing[p.id]">
-          <div class="promo-body">
-            <div class="promo-message">{{ p.message }}</div>
-            <div class="meta">
-              every {{ intervalLabel(p.interval_seconds) }}
-              <span v-if="!p.enabled" class="badge paused">paused</span>
-            </div>
+    <li v-for="p in promos" :key="p.id" :class="{ 'is-muted': !p.enabled }">
+      <!-- View mode -->
+      <template v-if="!editing[p.id]">
+        <div class="promo-body">
+          <div class="promo-message">{{ p.message }}</div>
+          <div class="meta">
+            every {{ intervalLabel(p.interval_seconds) }}
+            <span v-if="!p.enabled" class="badge-soft">paused</span>
           </div>
-          <div class="promo-actions">
-            <button class="btn btn-sm btn-secondary" @click="toggleEnabled(p)">
-              {{ p.enabled ? 'Pause' : 'Resume' }}
+        </div>
+        <div class="item-actions">
+          <button type="button" class="btn btn-sm btn-secondary" @click="toggleEnabled(p)">
+            {{ p.enabled ? 'Pause' : 'Resume' }}
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-twitch" @click="startEdit(p)">
+            Edit
+          </button>
+          <button
+            v-if="!confirmingDelete[p.id]"
+            type="button"
+            class="btn btn-sm btn-danger"
+            @click="confirmingDelete[p.id] = true"
+          >
+            Delete
+          </button>
+          <template v-else>
+            <button type="button" class="btn btn-sm btn-danger" @click="removePromo(p.id)">
+              Yes, delete
             </button>
-            <button class="btn btn-sm btn-primary" @click="startEdit(p)">Edit</button>
-            <template v-if="!confirmingDelete[p.id]">
-              <button class="btn btn-sm btn-danger" @click="confirmingDelete[p.id] = true">
-                Delete
-              </button>
-            </template>
-            <template v-else>
-              <button class="btn btn-sm btn-success" @click="removePromo(p.id)">YES</button>
-              <button class="btn btn-sm btn-secondary" @click="confirmingDelete[p.id] = false">
-                NO
-              </button>
-            </template>
-          </div>
-        </template>
+            <button
+              type="button"
+              class="btn btn-sm btn-secondary"
+              @click="confirmingDelete[p.id] = false"
+            >
+              Cancel
+            </button>
+          </template>
+        </div>
+      </template>
 
-        <!-- Edit mode -->
-        <template v-else>
-          <div class="promo-body">
-            <textarea
-              class="form-control"
-              v-model="editMessage[p.id]"
-              rows="2"
-              maxlength="500"
-            ></textarea>
-            <div class="form-group interval-group mt-2">
-              <label>Every</label>
-              <input
-                type="number"
-                class="form-control minutes"
-                v-model.number="editMinutes[p.id]"
-                :min="MIN_MINUTES"
-                :max="MAX_MINUTES"
-              />
-              <span>minutes</span>
-            </div>
+      <!-- Edit mode -->
+      <template v-else>
+        <div class="promo-body">
+          <label :for="`promoEdit-${p.id}`" class="sr-only">Message</label>
+          <textarea
+            :id="`promoEdit-${p.id}`"
+            class="form-control"
+            v-model="editMessage[p.id]"
+            rows="2"
+            maxlength="500"
+          ></textarea>
+          <div class="form-group interval-group mt-2">
+            <label :for="`promoEditMinutes-${p.id}`">Every</label>
+            <input
+              :id="`promoEditMinutes-${p.id}`"
+              type="number"
+              class="form-control minutes"
+              v-model.number="editMinutes[p.id]"
+              :min="MIN_MINUTES"
+              :max="MAX_MINUTES"
+            />
+            <span>minutes</span>
           </div>
-          <div class="promo-actions">
-            <button class="btn btn-sm btn-success" @click="saveEdit(p)">Save</button>
-            <button class="btn btn-sm btn-secondary" @click="editing[p.id] = false">Cancel</button>
-          </div>
-        </template>
-      </li>
-    </ul>
-  </div>
+        </div>
+        <div class="item-actions">
+          <button type="button" class="btn btn-sm btn-primary" @click="saveEdit(p)">Save</button>
+          <button type="button" class="btn btn-sm btn-secondary" @click="editing[p.id] = false">
+            Cancel
+          </button>
+        </div>
+      </template>
+    </li>
+  </ul>
 </template>
 
 <style scoped>
-.title {
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.section-label {
-  opacity: 0.8;
-  font-size: 0.95rem;
-}
-.chat-shortcuts {
-  font-size: 0.9rem;
-  opacity: 0.85;
-}
 .promo-list {
   max-height: 460px;
-  overflow-y: auto;
-}
-.promo-list li {
-  background: inherit;
-  border-top: 0;
-  border-left: 0;
-  border-right: 0;
-  border-color: var(--color-text);
-  color: inherit;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-.promo-list li.disabled {
-  opacity: 0.55;
-}
-.promo-list li.empty {
-  opacity: 0.6;
-  font-style: italic;
-  display: block;
 }
 .promo-body {
   flex: 1 1 60%;
@@ -292,61 +271,12 @@ onMounted(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.promo-actions {
-  display: flex;
-  gap: 0.35rem;
-  flex-wrap: wrap;
-  align-items: flex-start;
-}
-.meta {
-  font-size: 0.8rem;
-  opacity: 0.6;
-  margin-top: 0.25rem;
-}
-.badge.paused {
-  border: 1px solid var(--nv-c-gray);
-  border-radius: 6px;
-  padding: 0.1rem 0.4rem;
-  font-size: 0.7rem;
-  margin-left: 0.4rem;
-}
 .interval-group {
   display: flex;
   align-items: center;
   gap: 0.5rem;
 }
-.minutes {
-  width: 5rem;
-}
-.form-control {
-  background-color: unset;
-  border: 1px solid var(--nv-c-gray);
-  border-radius: 6px;
-  color: unset;
-  width: 100%;
-}
-.interval-group .form-control {
-  width: 5rem;
-}
-textarea.form-control::placeholder,
-input.form-control::placeholder {
-  color: unset;
-  font-style: italic;
-  opacity: 0.6;
-}
-.btn.btn-primary {
-  background-color: transparent;
-  border: 1px solid var(--nv-c-gray);
-  color: inherit;
-}
-form {
-  border-top: 2px solid var(--nv-c-gray);
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.form-group {
-  margin-bottom: 0.5rem;
-}
-.error {
-  color: var(--nv-c-error);
+.interval-group .minutes {
+  width: 6rem;
 }
 </style>

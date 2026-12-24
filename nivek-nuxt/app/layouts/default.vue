@@ -1,266 +1,443 @@
 <script setup lang="ts">
-// Dashboard shell: a fixed left sidebar (logo + dashboard command nav) and a
-// top bar (title + site nav + logout) over the scrollable content area — the
-// StreamElements dashboard structure, styled with the project's existing color
-// tokens (see app/assets/css/base.css). Global chrome that used to live in
-// app.vue now lives here.
+import { API_ROUTES } from '~/utils/constants'
+import {
+  DASH_PANELS,
+  dashPanelLabel,
+  isFullWidthRoute,
+  pageTitleFor,
+  type DashPanelId,
+} from '~/utils/navigation'
+
+// Site shell, in two shapes:
+// - signed out: a top bar (brand, site nav, "Sign in with Twitch") over a
+//   full-width content column, with no empty sidebar;
+// - signed in: an app shell with the top bar (page title, user, log out) and a
+//   left sidebar that unifies the site nav with the dashboard settings panels.
+// Below 900px both collapse behind one "Menu" button.
 const auth = useAuthStore()
 const route = useRoute()
-const { activePanel, togglePanel } = useDashPanels()
+const { activePanel, togglePanel, selectPanel } = useDashPanels()
+
+// The server never knows the session, but auth.client.ts resolves it before
+// hydration. Hold the signed-out shell until mounted so the client's first
+// render matches the server's HTML. Everything here that depends on auth state
+// must go through these two.
+const mounted = ref(false)
+onMounted(() => {
+  mounted.value = true
+})
+const signedIn = computed(() => mounted.value && !!auth.user)
+const authReady = computed(() => mounted.value && auth.initialized)
+
+const fullWidth = computed(() => isFullWidthRoute(route.path))
+const onDashboard = computed(() => route.path === '/')
+const navOpen = ref(false)
+
+const displayName = computed(
+  () => auth.user?.twitch_display_name || auth.user?.twitch_login || auth.user?.username || '',
+)
 
 const pageTitle = computed(() => {
-  const p = route.path
-  if (p.startsWith('/commands')) return 'Commands'
-  if (p.startsWith('/df')) return 'DF Dashboard'
-  if (p.startsWith('/overlay')) return 'Overlay'
-  if (p.startsWith('/devlog')) return 'Devlog'
-  if (p.startsWith('/auth')) return 'Signing in…'
-  return auth.user ? 'Dashboard' : 'Home'
+  const base = pageTitleFor(route.path, signedIn.value)
+  const panel = onDashboard.value && signedIn.value ? dashPanelLabel(activePanel.value) : null
+  return panel ? `${base} · ${panel}` : base
 })
 
-// The command toggles only make sense on the authed dashboard at /.
-const showCommandNav = computed(() => !!auth.user && route.path === '/')
+// Panel buttons toggle in place on the dashboard; from any other page they
+// open the dashboard with that panel selected.
+async function openPanel(id: DashPanelId) {
+  navOpen.value = false
+  if (onDashboard.value) {
+    togglePanel(id)
+    return
+  }
+  selectPanel(id)
+  await navigateTo('/')
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    navOpen.value = false
+  },
+)
 </script>
 
 <template>
-  <div class="dash">
-    <aside class="dash-sidebar">
-      <div class="dash-logo">
-        <!-- munk image preserved: authed-only, as before -->
-        <img
-          v-if="auth.user"
-          class="logo"
-          src="/munk.gif"
-          width="96"
-          height="96"
-          alt="peanutbudderbot"
-        />
+  <div
+    class="shell"
+    :class="[signedIn ? 'shell--app' : 'shell--public', { 'shell--wide': fullWidth }]"
+    @keydown.esc="navOpen = false"
+  >
+    <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <header class="topbar">
+      <NuxtLink to="/" class="brand">
+        <span class="brand-mark" aria-hidden="true">pb</span>
+        <span class="brand-name">peanutbudderbot</span>
+      </NuxtLink>
+
+      <div v-if="signedIn" class="topbar-title">{{ pageTitle }}</div>
+
+      <button
+        type="button"
+        class="nav-toggle"
+        aria-controls="shell-nav"
+        :aria-expanded="navOpen ? 'true' : 'false'"
+        @click="navOpen = !navOpen"
+      >
+        <span class="nav-toggle-icon" aria-hidden="true"></span>
+        {{ navOpen ? 'Close' : 'Menu' }}
+      </button>
+
+      <div v-if="!signedIn" id="shell-nav" class="topbar-nav" :class="{ open: navOpen }">
+        <Navigation variant="bar" :signed-in="signedIn" />
+        <a v-if="authReady" class="btn btn-twitch btn-sm" :href="API_ROUTES.TwitchStart"
+          >Sign in with Twitch</a
+        >
       </div>
 
-      <!-- AutoShout / Fishing command toggles (moved here from the page) -->
-      <nav v-if="showCommandNav" class="dash-cmd-nav">
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'autoshout' }"
-          @click="togglePanel('autoshout')"
-        >
-          AutoShout
-        </button>
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'fishing' }"
-          @click="togglePanel('fishing')"
-        >
-          Fishing
-        </button>
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'dad' }"
-          @click="togglePanel('dad')"
-        >
-          Dad
-        </button>
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'promo' }"
-          @click="togglePanel('promo')"
-        >
-          Recurring Messages
-        </button>
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'stalk' }"
-          @click="togglePanel('stalk')"
-        >
-          Stalk
-        </button>
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'goal' }"
-          @click="togglePanel('goal')"
-        >
-          Bits Goal
-        </button>
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'currency' }"
-          @click="togglePanel('currency')"
-        >
-          Currency &amp; Slots
-        </button>
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'customcmd' }"
-          @click="togglePanel('customcmd')"
-        >
-          Custom Commands
-        </button>
-        <button
-          type="button"
-          class="dash-cmd"
-          :class="{ active: activePanel === 'cmdsettings' }"
-          @click="togglePanel('cmdsettings')"
-        >
-          Command Settings
-        </button>
-      </nav>
+      <div v-else class="topbar-user">
+        <span class="user-name">{{ displayName }}</span>
+        <Logout />
+      </div>
+    </header>
 
-      <footer class="build-tag">
-        peanutbudderbot · build <code>{{ BUILD_VERSION }}</code>
-      </footer>
-    </aside>
+    <div class="shell-body">
+      <aside
+        v-if="signedIn"
+        id="shell-nav"
+        class="sidebar"
+        :class="{ open: navOpen }"
+        aria-label="App navigation"
+      >
+        <!-- munk image preserved: authed-only, as before -->
+        <img class="sidebar-logo" src="/munk.gif" width="72" height="72" alt="" />
 
-    <div class="dash-main">
-      <header class="dash-topbar">
-        <div class="dash-title">{{ pageTitle }}</div>
-        <!-- header-nav preserved: same links/logic, now in the top bar -->
-        <Navigation class="dash-nav" />
-        <!-- logout preserved: relocated into the top bar -->
-        <div v-if="auth.user" class="dash-actions"><Logout /></div>
-      </header>
+        <Navigation variant="sidebar" :signed-in="signedIn" />
 
-      <main class="dash-content">
-        <slot />
-      </main>
+        <nav class="panel-nav" aria-labelledby="panel-nav-heading">
+          <h2 id="panel-nav-heading" class="sidebar-heading">Bot settings</h2>
+          <ul>
+            <li v-for="p in DASH_PANELS" :key="p.id">
+              <button
+                type="button"
+                class="panel-nav-btn"
+                :class="{ 'is-active': onDashboard && activePanel === p.id }"
+                :aria-pressed="onDashboard && activePanel === p.id ? 'true' : 'false'"
+                @click="openPanel(p.id)"
+              >
+                {{ p.label }}
+              </button>
+            </li>
+          </ul>
+        </nav>
+      </aside>
+
+      <div class="shell-main">
+        <main id="main-content" class="content" tabindex="-1">
+          <slot />
+        </main>
+
+        <footer class="site-footer">
+          <span
+            >peanutbudderbot · build <code>{{ BUILD_VERSION }}</code></span
+          >
+          <a href="https://github.com/debugging-in-prod/nivek/">Open source on GitHub</a>
+        </footer>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.dash {
-  display: flex;
+.shell {
   min-height: 100vh;
-}
-
-/* Sidebar */
-.dash-sidebar {
-  flex: 0 0 240px;
-  width: 240px;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  padding: 1.25rem 1rem;
-  background: var(--color-background-mute);
-  border-right: 1px solid var(--color-border);
+}
+
+/* ---------- Top bar ---------- */
+.topbar {
   position: sticky;
   top: 0;
-  height: 100vh;
-}
-.dash-logo {
-  text-align: center;
-}
-.dash-logo .logo {
-  display: block;
-  margin: 0 auto;
-  border-radius: 10px;
-}
-.dash-cmd-nav {
+  z-index: 20;
   display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
+  align-items: center;
+  gap: 1rem 1.5rem;
+  min-height: var(--shell-topbar-height);
+  padding: 0.6rem 1.5rem;
+  background: var(--color-background-soft);
+  border-bottom: 1px solid var(--color-border);
 }
-.dash-cmd {
-  text-align: left;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  padding: 0.5rem 0.75rem;
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--color-heading);
+  font-weight: 700;
+  font-size: 1.05rem;
+  white-space: nowrap;
+}
+.brand:hover {
+  color: var(--color-heading);
+  text-decoration: none;
+}
+.brand-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  color: var(--color-accent-contrast);
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.shell--app .brand {
+  width: calc(var(--shell-sidebar-width) - 1.5rem);
+}
+.topbar-title {
+  font-weight: 600;
+  color: var(--color-heading);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-left: auto;
+}
+.topbar-user {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-left: auto;
+}
+.user-name {
+  color: var(--color-text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.nav-toggle {
+  display: none;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--color-border-hover);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-mute);
   color: var(--color-text);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
-  transition:
-    background-color 0.2s,
-    color 0.2s;
 }
-.dash-cmd:hover {
-  background-color: var(--nv-c-green-a12);
+.nav-toggle-icon,
+.nav-toggle-icon::before,
+.nav-toggle-icon::after {
+  display: block;
+  width: 1rem;
+  height: 2px;
+  background: currentColor;
+  border-radius: 1px;
 }
-.dash-cmd.active {
-  color: var(--nv-c-green);
-  background-color: var(--nv-c-green-a12);
+.nav-toggle-icon {
+  position: relative;
 }
-.build-tag {
-  margin-top: auto;
-  font-size: 0.75rem;
-  color: var(--color-text);
-  opacity: 0.6;
-  text-align: center;
-  padding-top: 1rem;
+.nav-toggle-icon::before,
+.nav-toggle-icon::after {
+  content: '';
+  position: absolute;
+  left: 0;
 }
-.build-tag code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+.nav-toggle-icon::before {
+  top: -5px;
+}
+.nav-toggle-icon::after {
+  top: 5px;
 }
 
-/* Main column */
-.dash-main {
+/* ---------- Body ---------- */
+.shell-body {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+.shell-main {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
-.dash-topbar {
-  display: flex;
-  align-items: center;
-  gap: 1.5rem;
-  padding: 0.9rem 1.5rem;
-  background: var(--color-background-soft);
-  border-bottom: 1px solid var(--color-border);
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-.dash-title {
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--color-heading);
-  white-space: nowrap;
-}
-.dash-actions {
-  margin-left: auto;
-}
-.dash-content {
+.content {
   flex: 1 1 auto;
-  padding: 1.5rem;
+  width: 100%;
+  padding: 2rem 1.5rem;
+}
+.content:focus {
+  outline: none;
+}
+.shell--public .content {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+.shell--app .content {
+  max-width: 1200px;
+}
+/* The DF map uses all the width it can get (see isFullWidthRoute). */
+.shell--wide .content {
+  max-width: none;
 }
 
-/* Narrow screens: sidebar becomes a top strip */
-@media (max-width: 768px) {
-  .dash {
+/* ---------- Sidebar (signed in) ---------- */
+.sidebar {
+  flex: 0 0 var(--shell-sidebar-width);
+  width: var(--shell-sidebar-width);
+  position: sticky;
+  top: var(--shell-topbar-height);
+  height: calc(100vh - var(--shell-topbar-height));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 1.25rem 0.75rem 1.5rem 0;
+  background: var(--color-background-soft);
+  border-right: 1px solid var(--color-border);
+}
+.sidebar-logo {
+  display: block;
+  margin: 0 0 0 0.75rem;
+  border-radius: var(--radius-md);
+}
+.sidebar-heading {
+  margin: 0 0 0.4rem 0.9rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+.panel-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.panel-nav-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.4rem 0.8rem;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+.panel-nav-btn:hover {
+  background-color: var(--color-background-mute);
+  color: var(--color-heading);
+}
+.panel-nav-btn.is-active {
+  color: var(--color-link);
+  background-color: var(--color-secondary-soft);
+  border-left-color: var(--color-secondary);
+}
+
+/* ---------- Footer ---------- */
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding: 1.25rem 1.5rem;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+}
+.shell--public .site-footer {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+.shell--wide .site-footer {
+  max-width: none;
+}
+.site-footer code {
+  color: var(--color-text-muted);
+}
+
+/* ---------- Narrow screens ---------- */
+@media (max-width: 900px) {
+  .topbar {
+    flex-wrap: wrap;
+    padding: 0.6rem 1rem;
+  }
+  .shell--app .brand {
+    width: auto;
+  }
+  .topbar-title {
+    display: none;
+  }
+  .nav-toggle {
+    display: inline-flex;
+  }
+  .topbar-nav {
+    display: none;
+    flex-basis: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    margin-left: 0;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--color-border);
+  }
+  .topbar-nav.open {
+    display: flex;
+  }
+  .topbar-nav :deep(.site-nav ul) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .topbar-user {
+    margin-left: 0;
+  }
+  .user-name {
+    display: none;
+  }
+  .shell-body {
     flex-direction: column;
   }
-  .dash-sidebar {
-    flex-basis: auto;
-    width: 100%;
-    height: auto;
+  .sidebar {
+    display: none;
     position: static;
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 1rem;
-    padding: 0.75rem 1rem;
+    width: 100%;
+    flex-basis: auto;
+    height: auto;
+    padding: 1rem 1rem 1.25rem 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
   }
-  .dash-logo .logo {
-    width: 48px;
-    height: 48px;
+  .sidebar.open {
+    display: flex;
   }
-  .dash-cmd-nav {
-    flex-direction: row;
+  .sidebar-logo {
+    display: none;
   }
-  .build-tag {
-    margin-top: 0;
-    margin-left: auto;
-    padding-top: 0;
-  }
-  .dash-topbar {
-    flex-wrap: wrap;
+  .content {
+    padding: 1.5rem 1rem;
   }
 }
 </style>

@@ -167,8 +167,8 @@ useHead({ title: 'Commands — peanutbudderbot' })
   border-radius: 6px;
 }
 .trigger.action {
-  background: var(--nv-c-blue-l50-a12);
-  color: var(--nv-c-blue-l55);
+  background: var(--color-secondary-soft);
+  color: var(--color-link);
 }
 .badge {
   font-size: 0.75rem;

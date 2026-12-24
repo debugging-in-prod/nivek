@@ -85,21 +85,21 @@ onMounted(() => {
 </script>
 
 <template>
-  <h4 class="title">Currency &amp; Slots</h4>
+  <h2 class="panel-title">Currency &amp; Slots</h2>
   <div>
-    <p class="mb-2">
+    <p class="panel-lede">
       Your channel's own currency for <code>!slots</code>, <code>!roulette</code>,
       <code>!balance</code>, <code>!refill</code> and <code>!top</code>. Balances belong to your
       channel only. Changes apply to the next command; nothing here posts to chat.
     </p>
-    <p v-if="!loading && !configured" class="mb-2 chat-shortcuts">
+    <p v-if="!loading && !configured" class="panel-note">
       You're using the defaults. Save to customise them.
     </p>
 
-    <p v-if="error" class="empty error" role="alert">{{ error }}</p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="loading" class="empty">Loading…</p>
 
-    <form v-else class="mt-3 py-3" @submit.prevent="updateSettings()" @input="saved = false">
+    <form v-else class="panel-form" @submit.prevent="updateSettings()" @input="saved = false">
       <div class="form-check form-switch mb-2">
         <input
           id="curEnabled"
@@ -194,7 +194,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <h5 class="subtitle mt-3">Channel points buy {{ draft.unit_name || 'coins' }}</h5>
+      <h3 class="section-label">Channel points buy {{ draft.unit_name || 'coins' }}</h3>
       <div class="grid">
         <div class="form-group">
           <label for="curReward">Channel points reward id</label>
@@ -229,65 +229,18 @@ onMounted(() => {
       </div>
 
       <div class="actions">
-        <button type="submit" class="btn btn-primary mt-2" :disabled="saving">Save settings</button>
-        <span v-if="saved" class="saved" role="status">saved</span>
+        <button type="submit" class="btn btn-primary" :disabled="saving">Save settings</button>
+        <span v-if="saved" class="status-saved" role="status">saved</span>
       </div>
     </form>
   </div>
 </template>
 
 <style scoped>
-.title {
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.subtitle {
-  font-size: 1rem;
-}
-.chat-shortcuts {
-  font-size: 0.9rem;
-  opacity: 0.85;
-}
-.form-control {
-  background-color: unset;
-  border: 1px solid var(--nv-c-gray);
-  border-radius: 6px;
-  color: unset;
-  width: 100%;
-}
-.form-control::placeholder {
-  color: unset;
-  font-style: italic;
-  opacity: 0.6;
-}
-.btn.btn-primary {
-  background-color: transparent;
-  border: 1px solid var(--nv-c-gray);
-  color: inherit;
-}
-form {
-  border-top: 2px solid var(--nv-c-gray);
-  border-bottom: 2px solid var(--nv-c-gray);
-}
-.form-group {
-  margin-bottom: 0.5rem;
-}
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   gap: 0 1rem;
-}
-.empty {
-  opacity: 0.6;
-  font-style: italic;
-}
-.empty.error {
-  opacity: 1;
-  font-style: normal;
-  color: var(--nv-c-error-light);
-}
-.meta {
-  font-size: 0.8rem;
-  opacity: 0.6;
 }
 .meta.warn {
   display: block;
@@ -299,10 +252,5 @@ form {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
-}
-.saved {
-  font-size: 0.75rem;
-  opacity: 0.7;
-  margin-left: 0.4rem;
 }
 </style>
