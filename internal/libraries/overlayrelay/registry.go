@@ -12,8 +12,9 @@ type Conn struct {
 	UserID   int
 	DeviceID int
 	// TwitchID is the broadcaster's Twitch id, "" when it is not known. It is
-	// what PushSubscriptions matches on, since EnabledSubscriptions is keyed by
-	// Twitch id rather than local user id. Set once by AddBroadcaster.
+	// what PushSubscriptions and PushEphemeral match on, since their callers
+	// know the Twitch id rather than the local user id. Set once by
+	// AddBroadcaster.
 	TwitchID string
 
 	out    chan ServerFrame
@@ -139,17 +140,7 @@ func deliver(conn *Conn, frame ServerFrame) {
 // carries the current set. No overlay attached for twitchID, or an empty
 // twitchID, is a no-op.
 func (r *Registry) PushSubscriptions(twitchID string, types []string) {
-	if r == nil || twitchID == "" {
-		return
-	}
-	r.mu.RLock()
-	var targets []*Conn
-	for _, conn := range r.m {
-		if conn.TwitchID == twitchID {
-			targets = append(targets, conn)
-		}
-	}
-	r.mu.RUnlock()
+	targets := r.attachedTo(twitchID)
 	if len(targets) == 0 {
 		return
 	}
@@ -157,6 +148,43 @@ func (r *Registry) PushSubscriptions(twitchID string, types []string) {
 	for _, conn := range targets {
 		deliver(conn, frame)
 	}
+}
+
+// PushEphemeral hands frame to the overlay currently connected for a
+// broadcaster (Twitch id) and reports whether one took it. The frame is
+// live-only: it must carry no seq, it is never stored, and no overlay
+// connected means it is dropped for good.
+//
+// It never blocks. Unlike Push, a full outbox drops the frame and keeps the
+// connection: reconnecting could not bring the frame back, and a burst of chat
+// commands must not cut the socket that paid events arrive on.
+func (r *Registry) PushEphemeral(broadcasterTwitchID string, frame ServerFrame) bool {
+	delivered := false
+	for _, conn := range r.attachedTo(broadcasterTwitchID) {
+		select {
+		case conn.out <- frame:
+			delivered = true
+		default:
+		}
+	}
+	return delivered
+}
+
+// attachedTo returns the connections whose broadcaster is twitchID, none when
+// it is "" (a connection whose Twitch id is unknown also has "").
+func (r *Registry) attachedTo(twitchID string) []*Conn {
+	if r == nil || twitchID == "" {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var targets []*Conn
+	for _, conn := range r.m {
+		if conn.TwitchID == twitchID {
+			targets = append(targets, conn)
+		}
+	}
+	return targets
 }
 
 // IsConnected reports whether userID has an overlay attached.

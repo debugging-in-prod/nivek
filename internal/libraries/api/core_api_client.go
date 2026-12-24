@@ -23,6 +23,7 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/bitsgoals"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/commands"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/hangman"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/promo"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/quote"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/slots"
@@ -129,6 +130,11 @@ type CoreAPIClient interface {
 	// toward the active goal. No active goal is Status "none" and a
 	// redelivered message is "duplicate", not errors.
 	GoalAdd(ctx context.Context, req bitsgoals.AddRequest) (bitsgoals.AddResponse, error)
+
+	// PushOverlayCommand sends one evaluated chat command to the channel's
+	// connected overlay. Live only: with no overlay connected it is dropped and
+	// comes back as Delivered false, not an error.
+	PushOverlayCommand(ctx context.Context, req overlayrelay.CommandRequest) (overlayrelay.CommandResponse, error)
 }
 
 type coreAPIClientImpl struct {
@@ -733,6 +739,18 @@ func (c *coreAPIClientImpl) GoalAdd(ctx context.Context, req bitsgoals.AddReques
 // do executes a signed request and decodes the JSON response into `out`.
 // Path is the route under /api (e.g. "/bot/channels"); query is the raw
 // query string without leading "?". Body may be nil for GETs.
+func (c *coreAPIClientImpl) PushOverlayCommand(ctx context.Context, req overlayrelay.CommandRequest) (overlayrelay.CommandResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return overlayrelay.CommandResponse{}, fmt.Errorf("marshal overlay command: %w", err)
+	}
+	var resp overlayrelay.CommandResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotOverlayCommand, "", body, &resp); err != nil {
+		return overlayrelay.CommandResponse{}, err
+	}
+	return resp, nil
+}
+
 func (c *coreAPIClientImpl) do(method, path, rawQuery string, body []byte, out any) error {
 	return c.doCtx(context.Background(), method, path, rawQuery, body, out)
 }

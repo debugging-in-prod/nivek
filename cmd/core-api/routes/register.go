@@ -219,4 +219,8 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	e.POST(apilib.PostBotGoalCreate, bot.NewPostGoalCreateEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
 	e.POST(apilib.PostBotGoalCancel, bot.NewPostGoalCancelEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
 	e.POST(apilib.PostBotGoalAdd, bot.NewPostGoalAddEndpoint(svc, overlayRelay, overlayRegistry, overlayIngestLocks), botAuth)
+	// Overlay chat commands (!b, !nuke, ...), already evaluated by the bot.
+	// Pushed to the connected overlay only: no relay service, so nothing is
+	// logged to overlay_event or replayed.
+	e.POST(apilib.PostBotOverlayCommand, bot.NewPostOverlayCommandEndpoint(overlayRegistry), botAuth)
 }

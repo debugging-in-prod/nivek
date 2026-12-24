@@ -146,6 +146,9 @@ const (
 	PostBotGoalCreate = "/bot/goal"
 	PostBotGoalCancel = "/bot/goal/cancel"
 	PostBotGoalAdd    = "/bot/goal/add"
+	// PostBotOverlayCommand pushes one chat command to the connected overlay.
+	// Live only: nothing is stored or replayed.
+	PostBotOverlayCommand = "/bot/overlay/command"
 
 	PostBotJoinChannel = "/internal/join"
 	PostBotPartChannel = "/internal/part"

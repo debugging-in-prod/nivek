@@ -259,6 +259,16 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 		return
 	}
 
+	// Overlay commands (!b 20, !nuke, ...) run on the streamer's overlay, not
+	// here: evaluated by the bot (role, channel switch, cooldown gate), then
+	// sent on as one live-only command. A message that isn't one of these makes
+	// no relay call: raw chat is never forwarded. Returns so the arguments are never scanned for more triggers.
+	if cmd, ok := b.matchOverlayCommand(&messageEvent); ok {
+		b.handleOverlayCommand(&messageEvent, cmd)
+		b.maybeAutoShout(channel, channelId, chatter, messageEvent.ChatterUserName)
+		return
+	}
+
 	// Check for commands. Every builtin and custom dispatch below goes through
 	// commandAllowed (cooldown.go) -- keep it that way for new dispatch paths.
 	caretChecked := false

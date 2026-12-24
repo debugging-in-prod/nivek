@@ -42,6 +42,9 @@ the push is dropped and the event is picked up from the cursor on the next
 connect. Nothing on the ingest path ever blocks on a slow client — Twitch
 expects an acknowledgement within seconds.
 
+[Chat commands](#chat-commands) are the exception: they skip the log and are
+only pushed to an overlay that is connected at that moment.
+
 ## Routes
 
 | Route | Auth | Purpose |
@@ -51,6 +54,7 @@ expects an acknowledgement within seconds.
 | `GET /api/overlay/device` | Session | List devices + live connection state |
 | `POST /api/overlay/device` | Session + CSRF | Mint a device token (replaces any prior one) |
 | `DELETE /api/overlay/device/:id` | Session + CSRF | Revoke a device token |
+| `POST /api/bot/overlay/command` | Bot HMAC | Push one chat command to the connected overlay ([live only](#chat-commands)) |
 | `POST /api/overlay/diagnostics` | Device token as `Authorization: Bearer` | Sanitized diagnostics log upload ([contract](OVERLAY_DIAGNOSTICS.md)) |
 
 `/api/overlay/eventsub` must stay outside the JWT middleware and the
@@ -555,6 +559,120 @@ ignores the unknown `enabled_subscription_types` field on `ready` and the unknow
 `subscriptions` frame type. Neither carries a `seq`, so its cursor, replay and
 dedup are unaffected.
 
+### Chat commands
+
+A chat command for the overlay to perform, such as `!b 20` or `!nuke`, arrives
+as a `command` frame:
+
+```json
+{"type":"command","command":"b","args":["20"],"user_id":"12345","user_login":"alice",
+ "user_name":"Alice","user_color":"#FF7F50","is_mod":false,"is_broadcaster":false,
+ "ts":"2026-12-24T12:00:00Z"}
+```
+
+**Only commands are sent. Chat is not.** The bot reads chat in the cloud, and
+any message that does not start with one of the commands below is dropped there:
+the bot makes no relay call for it, so it is never written to `overlay_event` or
+forwarded to the overlay. An overlay cannot get a channel's chat from this
+connection.
+
+Every field is always present.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | string | `"command"`. |
+| `command` | string | Canonical name from the table below: lowercase, no `!`, aliases already resolved. |
+| `args` | string[] | The words after the command, in their original case, at most the number in the table. `[]` when there are none. Not checked further: the overlay parses and clamps them. |
+| `user_id` | string | Chatter's Twitch user id. |
+| `user_login` | string | Chatter's login. |
+| `user_name` | string | Chatter's display name (falls back to the login). |
+| `user_color` | string | Chatter's name colour as `#RRGGBB`, or `""` when they never set one. |
+| `is_mod` | bool | The chatter has the moderator badge. `false` for the broadcaster. |
+| `is_broadcaster` | bool | The chatter is the broadcaster. |
+| `ts` | string | When nivek sent the command, RFC 3339 in UTC. |
+
+**Live only, never replayed.** The frame has no `seq`, no `id` and no `event`:
+
+- It is never written to `overlay_event`, and it does not use up or change a
+  `seq`. It must not move the overlay's cursor or be acked.
+- With no overlay connected, the command is dropped for good. Reconnecting
+  does not bring it back. (Replaying `!nuke` twenty minutes later would fire it
+  with nobody around who asked for it.)
+- One sent while the overlay is still replaying its backlog is held until just
+  after `ready`, so it never lands inside the backlog. `ts` tells the overlay
+  how old it is.
+- If the overlay is so far behind that its outbox is full, the command is
+  dropped and the connection stays up. It is delivered at most once.
+
+**Commands.** A command is recognised only as the first word of a message, in
+any case. The list is `overlayCommands` in
+`internal/libraries/twitchbot/cmd_overlay.go`.
+
+| `command` | Chat triggers | `args` |
+|---|---|---|
+| `b` | `!b` | Up to 1: count or preset name |
+| `g` | `!g`, `!grenade`, `!grenades`, `!granade`, `!grandma` | Up to 1: count |
+| `laser` | `!laser` | Up to 1: angle |
+| `zerog` | `!zerog`, `!0g` | Up to 1: seconds |
+| `n` | `!n` | None |
+| `nuke` | `!nuke` | None |
+| `shake` | `!shake` | None |
+| `snow` | `!snow` | None |
+| `beginning` | `!beginning` | None |
+| `d` | `!d` | None |
+| `fart` | `!fart` | None |
+| `knock` | `!knock` | None |
+| `quack` | `!quack` | None |
+| `twist_it` | `!twist_it` | None |
+| `yippee` | `!yippee` | None |
+| `add_me` | `!add_me` | None |
+| `discord` | `!discord` | None |
+| `whostream` | `!whostream` | None |
+| `c_source` | `!c_source` | None |
+| `irad` | `!irad` | None |
+| `mika` | `!mika` | None |
+| `pandano` | `!pandano` | None |
+| `scawy` | `!scawy` | None |
+| `toggle_music` | `!toggle_music` | None |
+
+An overlay should ignore a `command` it doesn't know: new ones can be added in
+nivek without an overlay release. The overlay's own settings still decide
+whether an effect is shown.
+
+`!slots`, `!roulette` and `!goal` are not in the list. They keep their durable
+event kinds above and never also arrive as `command`.
+
+**What the bot checks first**, in this order. A refused command is silent in
+chat:
+
+1. The bot itself, other chat bots and messages relayed from another channel's
+   Shared Chat are ignored.
+2. A bot command, or the channel's own custom command, with the same trigger
+   wins. That message is not sent to the overlay.
+3. Role: every command in the list is open to everyone today.
+4. The channel's activity switch, for a command that has one. None in the list
+   has a switch today, so the overlay's own settings are how a streamer turns
+   an effect off.
+5. An argument longer than 100 characters refuses the command.
+6. Cooldown: the bot's default windows, per channel and command (aliases
+   share one): 5 seconds for everyone and 15 seconds per chatter. The
+   broadcaster and mods only wait 2 seconds.
+
+A command that passes goes to `POST /api/bot/overlay/command`, signed with the
+bot HMAC key like every other `/api/bot` route. The body has the frame's fields
+except `type` and `ts`, plus `channel_twitch_id`. The answer is
+`{"delivered":true}`, or `{"delivered":false}` when no overlay took it. The bot
+never retries.
+
+The bot only sees commands in channels where it can read chat over EventSub.
+The overlay is found by the Twitch id looked up when it connected, so an
+overlay whose `ready` frame has no `broadcaster_user_id` gets no commands until
+it reconnects.
+
+**Older overlays** ignore the unknown frame type. An overlay that acts on
+`command` frames must stop running the same commands from its own Twitch chat
+connection, or each one fires twice.
+
 ### Client frames
 
 Client may send `{"type":"ping"}` (answered with `pong`) and
@@ -677,6 +795,9 @@ still advances for sequenced events.
 - **Follow, sub and raid alerts in the overlay.** The kinds above are live on
   the nivek side; acting on them in `RSNivekRelay.gd` (in place of the
   overlay's own Twitch client) is a separate overlay PR.
+- **Chat commands in the overlay.** nivek sends the `command` frames above;
+  acting on them in `RSNivekRelay.gd` (in place of the overlay's own Twitch
+  chat) is a separate overlay PR.
 - Broadcasters authorised before `bits:read`, `channel:read:redemptions`,
   `moderator:read:followers` and `channel:read:subscriptions` were added to
   the OAuth scope string hold tokens without them and must sign in again. A
