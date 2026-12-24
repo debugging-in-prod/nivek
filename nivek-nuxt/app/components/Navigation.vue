@@ -12,11 +12,8 @@ const props = withDefaults(defineProps<{ variant?: 'bar' | 'sidebar'; signedIn?:
 })
 
 const route = useRoute()
-const hasOverlayAccess = useHasOverlayAccess()
 
-const links = computed(() =>
-  siteNavLinks({ signedIn: props.signedIn, overlayAccess: hasOverlayAccess.value }),
-)
+const links = computed(() => siteNavLinks({ signedIn: props.signedIn }))
 </script>
 
 <template>

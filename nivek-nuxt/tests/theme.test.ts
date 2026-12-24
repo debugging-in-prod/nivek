@@ -96,6 +96,18 @@ test('no Go blue in customer-facing source', () => {
   assert.deepEqual(offenders, [])
 })
 
+test('overlay page takes every colour from the shared palette', () => {
+  for (const file of ['pages/overlay/index.vue', 'components/OverlaySetup.vue']) {
+    const css = readFileSync(join(appDir, file), 'utf8').split('<style scoped>')[1] ?? ''
+    assert.ok(css.length > 0, file)
+    const literals = css.match(/:[^;{]*(#[0-9a-f]{3,8}\b|\b(rgb|hsl)a?\(|\bblue\b)[^;]*;/gi)
+    assert.equal(literals, null, file)
+    for (const [, name] of css.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
+      assert.ok(baseCss.includes(`${name}:`), `${file} uses undefined ${name}`)
+    }
+  }
+})
+
 test('Vue starter palette is gone', () => {
   const offenders = walk(appDir)
     .filter((p) => /\.(vue|css)$/.test(p))

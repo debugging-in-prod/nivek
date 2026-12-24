@@ -9,20 +9,18 @@ export type NavLink = {
 
 export type NavContext = {
   signedIn: boolean
-  overlayAccess: boolean
 }
 
 // Site-wide links, in display order. Home reads "Dashboard" once signed in,
 // because / renders the dashboard for an authenticated user.
 export function siteNavLinks(ctx: NavContext): NavLink[] {
-  const links: NavLink[] = [
+  return [
     { to: '/', label: ctx.signedIn ? 'Dashboard' : 'Home' },
     { to: '/commands', label: 'Commands' },
     { to: '/df', label: 'DF Dashboard' },
+    { to: '/overlay', label: 'Overlay' },
+    { to: '/devlog', label: 'Devlog' },
   ]
-  if (ctx.signedIn && ctx.overlayAccess) links.push({ to: '/overlay', label: 'Overlay' })
-  links.push({ to: '/devlog', label: 'Devlog' })
-  return links
 }
 
 // Whether a nav link is the current page. `/` only matches exactly; other

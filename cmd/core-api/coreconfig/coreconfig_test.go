@@ -166,3 +166,35 @@ func TestValidateExtensionAcceptsUnpaddedSecret(t *testing.T) {
 		t.Fatalf("unpadded extension secret rejected: %v", err)
 	}
 }
+
+// The retired allowlist variable is still set in production's environment.
+// Whatever it holds, parsing and validation must succeed and the download must
+// stay enabled.
+func TestRetiredDownloadAllowlistIsIgnored(t *testing.T) {
+	t.Chdir(t.TempDir()) // no stray .env
+	t.Setenv("TWITCH_CLIENT_ID", "client")
+	t.Setenv("TWITCH_CLIENT_SECRET", "secret")
+	t.Setenv("TWITCH_REDIRECT_URI", "https://example.com/api/auth/twitch/callback")
+	t.Setenv("FRONTEND_BASE_URL", "https://example.com")
+	t.Setenv("OVERLAY_EVENTSUB_SECRET", "")
+	t.Setenv("OVERLAY_EVENTSUB_CALLBACK_URL", "")
+	t.Setenv("OVERLAY_DOWNLOAD_PATH", "/dist/build.zip")
+	for _, allowlist := range []string{"", "someone,other", " ,, not a login !!"} {
+		t.Setenv("OVERLAY_DOWNLOAD_ALLOWLIST", allowlist)
+		cfg := Parse()
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("allowlist %q: config rejected: %v", allowlist, err)
+		}
+		if !cfg.OverlayDownloadEnabled() {
+			t.Fatalf("allowlist %q: download disabled", allowlist)
+		}
+	}
+}
+
+func TestOverlayDownloadDisabledWithoutPath(t *testing.T) {
+	for _, path := range []string{"", "  "} {
+		if (CoreAPIConfig{OverlayDownloadPath: path}).OverlayDownloadEnabled() {
+			t.Fatalf("path %q: download enabled", path)
+		}
+	}
+}

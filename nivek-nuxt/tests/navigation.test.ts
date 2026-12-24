@@ -9,30 +9,16 @@ import {
   siteNavLinks,
 } from '../app/utils/navigation.ts'
 
-test('siteNavLinks: signed out shows public links without Overlay', () => {
-  const links = siteNavLinks({ signedIn: false, overlayAccess: false })
-  assert.deepEqual(
-    links.map((l) => l.to),
-    ['/', '/commands', '/df', '/devlog'],
-  )
-  assert.equal(links[0]?.label, 'Home')
-})
-
-test('siteNavLinks: overlay access alone never shows Overlay while signed out', () => {
-  const links = siteNavLinks({ signedIn: false, overlayAccess: true })
-  assert.ok(!links.some((l) => l.to === '/overlay'))
-})
-
-test('siteNavLinks: signed in relabels Home as Dashboard', () => {
-  const links = siteNavLinks({ signedIn: true, overlayAccess: false })
-  assert.equal(links[0]?.label, 'Dashboard')
-  assert.ok(!links.some((l) => l.to === '/overlay'))
-})
-
-test('siteNavLinks: signed in with overlay access adds Overlay before Devlog', () => {
-  const links = siteNavLinks({ signedIn: true, overlayAccess: true }).map((l) => l.to)
-  assert.deepEqual(links, ['/', '/commands', '/df', '/overlay', '/devlog'])
-})
+for (const signedIn of [false, true]) {
+  test(`siteNavLinks: Overlay is listed for everyone (signedIn: ${signedIn})`, () => {
+    const links = siteNavLinks({ signedIn })
+    assert.deepEqual(
+      links.map((l) => l.to),
+      ['/', '/commands', '/df', '/overlay', '/devlog'],
+    )
+    assert.equal(links[0]?.label, signedIn ? 'Dashboard' : 'Home')
+  })
+}
 
 test('isNavLinkActive: home matches only the root', () => {
   assert.equal(isNavLinkActive('/', '/'), true)
