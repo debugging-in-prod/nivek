@@ -81,6 +81,12 @@ onMounted(() => {
 
 <template>
   <h2 class="panel-title">Bits Goal</h2>
+  <ActivityToggle
+    activity="goal"
+    label="Bits goal"
+    on-hint="Bits count toward your goal and mods can use !goal."
+    off-hint="Paused: Bits sent now don’t count and the bot ignores !goal. Your goal and its progress are kept."
+  />
   <div>
     <p class="panel-lede">
       Set one Bits target for your channel. Every cheer, power-up and Bits extension purchase counts

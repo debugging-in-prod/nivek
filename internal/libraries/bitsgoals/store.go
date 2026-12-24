@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/lib/pq"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/activity"
 	"github.com/upper/db/v4"
 )
 
@@ -52,6 +53,9 @@ type Store interface {
 type Tx interface {
 	// GetActive is Store.GetActive, read inside the transaction.
 	GetActive(channelTwitchID string) (goal Goal, found bool, err error)
+	// Enabled reports whether the channel's Bits goal switch is on (package
+	// activity). While it is off, Bits don't count.
+	Enabled(channelTwitchID string) (bool, error)
 	// AddContribution counts c toward goal c.GoalID; see dbTx.AddContribution.
 	AddContribution(c Contribution) (AddResult, error)
 	// CountedGoal returns the channel's goal, in its current state and any
@@ -163,6 +167,10 @@ func (s *dbStore) GetActive(ctx context.Context, channelTwitchID string) (Goal, 
 
 func (t *dbTx) GetActive(channelTwitchID string) (Goal, bool, error) {
 	return getActive(t.ctx, t.sess, channelTwitchID)
+}
+
+func (t *dbTx) Enabled(channelTwitchID string) (bool, error) {
+	return activity.CommandEnabled(t.ctx, t.sess, channelTwitchID, activity.BitsGoal)
 }
 
 func getActive(ctx context.Context, sess db.Session, channelTwitchID string) (Goal, bool, error) {

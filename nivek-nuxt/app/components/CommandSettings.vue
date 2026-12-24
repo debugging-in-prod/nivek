@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { API_ROUTES, ROLES, MIN_COOLDOWN, MAX_COOLDOWN } from '~/utils/constants'
+import { settingsOutOfSync, statesFromSettings } from '~/utils/activity'
 import { errorMessage } from '~/utils/errorMessage'
 import type { CommandSetting, CommandSettingsResponse } from '~/types/commands'
 
@@ -21,6 +22,18 @@ const savingId = ref<number | null>(null)
 const error = ref<string | null>(null)
 const savedId = ref<number | null>(null)
 
+// !dad, !fish, !stalk and !goal also have an On/Off switch in their own panel,
+// which edits the same saved value. Follow it here without touching unsaved
+// edits to the other fields, and pass changes made here back to it.
+const { states: activityStates, mergeStates } = useActivityToggles()
+watch(activityStates, (states) => {
+  for (const { setting, enabled } of settingsOutOfSync(settings.value, states)) {
+    setting.enabled = enabled
+    const draft = drafts[setting.command_id]
+    if (draft) draft.enabled = enabled ? 'on' : 'off'
+  }
+})
+
 function draftOf(s: CommandSetting): CommandDraft {
   return {
     enabled: s.enabled === null ? '' : s.enabled ? 'on' : 'off',
@@ -33,7 +46,8 @@ function isOverridden(s: CommandSetting): boolean {
   return s.enabled !== null || s.min_role !== null || s.cooldown_secs !== null
 }
 
-async function load() {
+// Resolves to whether the settings are fresh.
+async function load(): Promise<boolean> {
   loading.value = true
   try {
     const res = await api<CommandSettingsResponse>(API_ROUTES.Secure.GetCommandSettings)
@@ -41,9 +55,11 @@ async function load() {
     settings.value.forEach((s) => {
       drafts[s.command_id] = draftOf(s)
     })
+    return true
   } catch (err: unknown) {
     console.error('error fetching command settings: ', err)
     error.value = errorMessage(err, 'Could not load command settings.')
+    return false
   } finally {
     loading.value = false
   }
@@ -65,7 +81,7 @@ async function save(s: CommandSetting) {
         cooldown_secs: cooldown === '' ? null : Math.round(Number(cooldown)),
       },
     })
-    await load()
+    if (await load()) mergeStates(statesFromSettings(settings.value))
     savedId.value = s.command_id
   } catch (err: unknown) {
     error.value = `${s.trigger}: ${errorMessage(err, 'could not save.')}`
@@ -81,7 +97,7 @@ async function reset(s: CommandSetting) {
   savingId.value = s.command_id
   try {
     await api(API_ROUTES.Secure.DeleteCommandSetting(s.command_id), { method: 'DELETE' })
-    await load()
+    if (await load()) mergeStates(statesFromSettings(settings.value))
   } catch (err: unknown) {
     error.value = `${s.trigger}: ${errorMessage(err, 'could not reset.')}`
   } finally {
@@ -99,8 +115,9 @@ onMounted(load)
     setting.
   </p>
   <p class="panel-note">
-    Your preferences are saved now; the bot will start applying per-channel settings in an upcoming
-    update.
+    Turning <code>!dad</code>, <code>!fish</code>, <code>!stalk</code> or <code>!goal</code> on or
+    off applies within a few seconds. Your other preferences are saved now; the bot will start
+    applying them in an upcoming update.
   </p>
 
   <p v-if="error" class="error" role="alert">{{ error }}</p>

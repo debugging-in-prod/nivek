@@ -56,6 +56,12 @@ onMounted(() => {
 
 <template>
   <h2 class="panel-title">Fishing</h2>
+  <ActivityToggle
+    activity="fishing"
+    label="Fishing"
+    on-hint="Your chat can use !fish."
+    off-hint="Paused: the bot ignores !fish. All scores are kept."
+  />
   <p class="panel-lede">Fishing scores from your chat, and from you fishing in other chats.</p>
 
   <p v-if="loading" class="empty">Loading…</p>

@@ -1,3 +1,5 @@
+import type { ActivityKey } from '../types/activity.ts'
+
 // Entries are relative to the api() baseURL ('/api'), except the full-page
 // navigation links (TwitchStart, OverlayDownload), which are used as plain
 // hrefs and so include the '/api' prefix.
@@ -34,6 +36,8 @@ export const API_ROUTES = {
     GetCommandSettings: '/channel/command-settings',
     PutCommandSetting: (id: number) => `/channel/command-settings/${id}`,
     DeleteCommandSetting: (id: number) => `/channel/command-settings/${id}`,
+    GetActivities: '/channel/activities',
+    PutActivity: (key: ActivityKey) => `/channel/activities/${key}`,
     GetStalk: '/stalk',
     PostStalk: '/stalk',
     DeleteStalk: '/stalk',

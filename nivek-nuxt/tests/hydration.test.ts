@@ -6,47 +6,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import ts from 'typescript'
 import * as Vue from 'vue'
-import { compileScript, parse } from 'vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
-import * as constants from '../app/utils/constants.ts'
-import * as navigation from '../app/utils/navigation.ts'
+import { loadSfc } from './helpers/sfc.ts'
 
 type Auth = { initialized: boolean; user: Record<string, unknown> | null }
 type Scenario = { auth: Auth; path?: string; mounted?: boolean }
-
-const require = createRequire(import.meta.url)
-const modules: Record<string, unknown> = {
-  '~/utils/constants': constants,
-  '~/utils/navigation': navigation,
-}
 
 const SERVER: Auth = { initialized: false, user: null }
 const SIGNED_OUT: Auth = { initialized: true, user: null }
 const SIGNED_IN: Auth = {
   initialized: true,
   user: { twitch_display_name: 'Streamer1', overlay_access: true },
-}
-
-// Compile a real SFC, passing Nuxt's auto-imports in as function arguments.
-function loadSfc(file: string, autoImports: Record<string, unknown>): Vue.Component {
-  const source = readFileSync(new URL(`../app/${file}`, import.meta.url), 'utf8')
-  const { descriptor } = parse(source, { filename: file })
-  const { content } = compileScript(descriptor, { id: file, inlineTemplate: true })
-  const js = ts.transpileModule(content, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText
-  const exports: { default?: Vue.Component } = {}
-  const load = (id: string) => modules[id] ?? require(id)
-  new Function('exports', 'require', ...Object.keys(autoImports), js)(
-    exports,
-    load,
-    ...Object.values(autoImports),
-  )
-  assert.ok(exports.default, `${file} has no default export`)
-  return exports.default
 }
 
 async function render(file: string, { auth, path = '/', mounted = false }: Scenario) {

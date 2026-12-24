@@ -238,6 +238,13 @@ func (b *Bot) stalkWatchFor(channel string) (target, last string, ok bool) {
 	return w.target, w.last, true
 }
 
+// isStalkTarget reports whether this chatter (login or display name) is the one
+// the channel is watching.
+func (b *Bot) isStalkTarget(channel, login, display string) bool {
+	target, _, ok := b.stalkWatchFor(strings.TrimSpace(channel))
+	return ok && (strings.EqualFold(strings.TrimSpace(login), target) || strings.EqualFold(strings.TrimSpace(display), target))
+}
+
 // rememberStalkMessage records text only when this channel is watching this
 // chatter (login or display name matches the configured target). Everyone else
 // is ignored — no per-chatter history is kept.

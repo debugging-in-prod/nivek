@@ -49,6 +49,11 @@ const (
 	PutChannelCommandSetting       = "/channel/command-settings/:id"
 	DeleteChannelCommandSetting    = "/channel/command-settings/:id"
 
+	// Dashboard On/Off switches for the bot's activities (:key = activity.Key),
+	// session channel only.
+	GetChannelActivities = "/channel/activities"
+	PutChannelActivity   = "/channel/activities/:key"
+
 	GetStalk    = "/stalk"
 	PostStalk   = "/stalk"
 	DeleteStalk = "/stalk"
@@ -110,6 +115,7 @@ const (
 	GetBotChannelCommands         = "/bot/commands/:bid"
 	PostBotCommandUse             = "/bot/commands/use"
 	PostBotManageChannelCommand   = "/bot/commands/manage"
+	GetBotActivities              = "/bot/activities/:bid"
 	GetBotAutoShouters            = "/bot/autoshout/:bid"
 	PostBotAutoShoutIncrement     = "/bot/autoshout/increment"
 	PostBotPromoCreate            = "/bot/promo"

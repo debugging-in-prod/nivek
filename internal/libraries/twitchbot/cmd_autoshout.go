@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/activity"
 )
 
 func (b *Bot) fetchAutoShoutChatters(broadcasterId, twitchLogin *string) {
@@ -34,6 +36,11 @@ func (b *Bot) fetchAutoShoutChatters(broadcasterId, twitchLogin *string) {
 // across b.shoutout.
 func (b *Bot) maybeAutoShout(channel, channelId, chatter, chatterName string) {
 	if !b.autoShoutListed(channel, chatterName) {
+		return
+	}
+	// Paused on the dashboard: leave them on the list, so turning AutoShout
+	// back on mid-stream still shouts them out.
+	if !b.activityEnabled(channelId, activity.AutoShout) {
 		return
 	}
 	// Perform the shoutout ourselves instead of emitting "!so @user" for

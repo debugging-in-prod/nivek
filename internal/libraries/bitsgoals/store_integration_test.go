@@ -488,3 +488,42 @@ func TestIntegrationBitsGoalCountBitsAndDisplay(t *testing.T) {
 		t.Fatalf("display after cancel: got %d, want the recent unlock %d", got.ID, g.ID)
 	}
 }
+
+// TestIntegrationCountBitsRespectsSwitch turns the channel's !goal override
+// off and on: Bits sent while it is off don't count, and progress is kept.
+func TestIntegrationCountBitsRespectsSwitch(t *testing.T) {
+	sess := integrationSession(t)
+	ch := uniqueChannels(t, sess, 1)[0]
+	store := NewStore(sess)
+	ctx := context.Background()
+	t.Cleanup(func() {
+		_, _ = sess.SQL().ExecContext(ctx, `DELETE FROM nivek.channel_command_settings WHERE channel_twitch_id = $1`, ch)
+	})
+	if _, err := store.CreateGoal(ctx, ch, "Chaos", 1000, "chaos"); err != nil {
+		t.Fatal(err)
+	}
+
+	for i, step := range []struct {
+		enabled any // nil: no override saved
+		want    int64
+	}{{nil, 100}, {false, 100}, {true, 200}} {
+		if step.enabled != nil {
+			if _, err := sess.SQL().ExecContext(ctx, `
+				INSERT INTO nivek.channel_command_settings (channel_twitch_id, command_id, enabled)
+				SELECT $1::varchar, id, $2::boolean FROM nivek.command WHERE scope = 'global' AND trigger = '!goal'
+				ON CONFLICT (channel_twitch_id, command_id) DO UPDATE SET enabled = EXCLUDED.enabled`, ch, step.enabled); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.InTx(ctx, func(tx Tx) error {
+			_, err := CountBits(tx, ch, BitsEvent{Source: SourceCheer, EventID: fmt.Sprintf("%s-%d", ch, i), ChatterTwitchID: "42", Bits: 100})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		goal, found, err := store.GetActive(ctx, ch)
+		if err != nil || !found || goal.Current != step.want {
+			t.Fatalf("switch %v: goal = %+v found=%v err=%v, want current %d", step.enabled, goal, found, err, step.want)
+		}
+	}
+}

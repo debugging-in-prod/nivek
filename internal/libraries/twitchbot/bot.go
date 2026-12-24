@@ -276,6 +276,9 @@ type Bot struct {
 	// usage counts dispatched commands per (channel, trigger, day) for the
 	// usage analytics; flushed to core-api in the background (usage_tracker.go).
 	usage *usageTracker
+
+	// activities caches each channel's dashboard On/Off switches (activity.go).
+	activities *activityCache
 }
 
 func NewBot(
@@ -338,6 +341,7 @@ func NewBot(
 		infoCache:         newInfoCache(infoCacheTTL, infoCacheMax),
 		infoSlots:         make(chan struct{}, infoMaxInFlight),
 		usage:             newUsageTracker(),
+		activities:        newActivityCache(),
 	}
 	if twitchClient != nil {
 		bot.info = twitchClient
