@@ -65,6 +65,12 @@ onMounted(() => {
 
 <template>
   <h2 class="panel-title">Stalk</h2>
+  <ActivityToggle
+    activity="stalk"
+    label="Stalk"
+    on-hint="Your chat can use !stalk."
+    off-hint="Paused: the bot ignores !stalk and stops recording messages. Your target is kept."
+  />
   <p class="panel-lede">
     Pick one chatter. Anyone in your chat can then run <code>!stalk</code> and the bot quotes that
     person's last message, verbatim.

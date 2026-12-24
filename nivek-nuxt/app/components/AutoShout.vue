@@ -60,6 +60,12 @@ onMounted(() => {
 
 <template>
   <h2 class="panel-title">AutoShout</h2>
+  <ActivityToggle
+    activity="autoshout"
+    label="AutoShout"
+    on-hint="The bot shouts out the chatters below."
+    off-hint="Paused: nobody is shouted out. Your list is kept."
+  />
   <p class="panel-lede"
     >These chatters get an automatic shoutout for their first message in your chat each time you go
     live.</p

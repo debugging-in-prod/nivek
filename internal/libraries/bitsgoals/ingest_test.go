@@ -20,7 +20,12 @@ type fakeTx struct {
 	countedFound bool
 	countedErr   error
 	countedKeys  []string
+	// off is the channel's Bits goal switch being off.
+	off        bool
+	enabledErr error
 }
+
+func (f *fakeTx) Enabled(string) (bool, error) { return !f.off, f.enabledErr }
 
 func (f *fakeTx) CountedGoal(_, sourceEventID string) (Goal, bool, error) {
 	f.countedKeys = append(f.countedKeys, sourceEventID)
@@ -57,6 +62,14 @@ func TestCountBits(t *testing.T) {
 
 	t.Run("no active goal is a no-op", func(t *testing.T) {
 		tx := &fakeTx{}
+		res, err := CountBits(tx, "ch", cheer)
+		if err != nil || res.Counted || len(tx.adds) != 0 {
+			t.Fatalf("res=%+v err=%v adds=%d", res, err, len(tx.adds))
+		}
+	})
+
+	t.Run("a switched off goal keeps its progress and counts nothing", func(t *testing.T) {
+		tx := &fakeTx{active: active, found: true, off: true}
 		res, err := CountBits(tx, "ch", cheer)
 		if err != nil || res.Counted || len(tx.adds) != 0 {
 			t.Fatalf("res=%+v err=%v adds=%d", res, err, len(tx.adds))
@@ -113,6 +126,9 @@ func TestCountBits(t *testing.T) {
 		boom := errors.New("boom")
 		if _, err := CountBits(&fakeTx{getErr: boom}, "ch", cheer); !errors.Is(err, boom) {
 			t.Fatalf("get error: %v", err)
+		}
+		if _, err := CountBits(&fakeTx{active: active, found: true, enabledErr: boom}, "ch", cheer); !errors.Is(err, boom) {
+			t.Fatalf("switch error: %v", err)
 		}
 		if _, err := CountBits(&fakeTx{active: active, found: true, addErr: boom}, "ch", cheer); !errors.Is(err, boom) {
 			t.Fatalf("add error: %v", err)

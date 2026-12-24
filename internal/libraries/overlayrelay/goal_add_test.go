@@ -52,6 +52,8 @@ func (m *memGoalTx) AddContribution(c bitsgoals.Contribution) (bitsgoals.AddResu
 }
 
 // CountedGoal: every counted key belongs to the one goal.
+func (m *memGoalTx) Enabled(string) (bool, error) { return true, nil }
+
 func (m *memGoalTx) CountedGoal(_, sourceEventID string) (bitsgoals.Goal, bool, error) {
 	if !m.seen[sourceEventID] {
 		return bitsgoals.Goal{}, false, nil

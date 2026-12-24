@@ -43,7 +43,9 @@ func SourceEventID(source, eventID string) string {
 //
 // It is a no-op (Counted false, nil error) when:
 //   - ev.Bits <= 0: there is nothing to add;
-//   - the channel has no active goal.
+//   - the channel has no active goal;
+//   - the streamer switched the Bits goal off: the goal and its progress stay
+//     as they are, and Bits sent while it is off are not counted later.
 //
 // An anonymous event (no chatter id) counts under AnonymousChatterID. A replay
 // of an already counted event returns Counted false (see AddContribution).
@@ -59,6 +61,13 @@ func CountBits(tx Tx, channelTwitchID string, ev BitsEvent) (AddResult, error) {
 		return AddResult{}, err
 	}
 	if !found {
+		return AddResult{}, nil
+	}
+	enabled, err := tx.Enabled(channelTwitchID)
+	if err != nil {
+		return AddResult{}, err
+	}
+	if !enabled {
 		return AddResult{}, nil
 	}
 	chatterID, login := ev.ChatterTwitchID, ev.ChatterLogin

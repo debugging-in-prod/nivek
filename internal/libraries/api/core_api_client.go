@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/activity"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/bitsgoals"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/commands"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/hangman"
@@ -56,6 +57,9 @@ type CoreAPIClient interface {
 	// ManageChannelCommand applies a chat "!cmd add|edit|del" to a channel's
 	// custom commands. A refused request comes back with OK=false, not an error.
 	ManageChannelCommand(req commands.ChatManageRequest) (commands.ChatManageResult, error)
+
+	// GetChannelActivities returns the channel's activity On/Off switches.
+	GetChannelActivities(ctx context.Context, channelTwitchID string) (activity.States, error)
 
 	CreatePromo(channel, broadcasterId, message string, intervalSeconds int) error
 	GetActivePromos() ([]promo.Promo, error)
@@ -306,6 +310,15 @@ func (c *coreAPIClientImpl) IncrementCommandUse(ctx context.Context, commandID i
 		return 0, err
 	}
 	return resp.Count, nil
+}
+
+func (c *coreAPIClientImpl) GetChannelActivities(ctx context.Context, channelTwitchID string) (activity.States, error) {
+	var resp activity.StatesResponse
+	path := strings.Replace(GetBotActivities, ":bid", url.PathEscape(channelTwitchID), 1)
+	if err := c.doCtx(ctx, http.MethodGet, path, "", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Activities, nil
 }
 
 // CreatePromo saves a new recurring message for the channel. Used by the

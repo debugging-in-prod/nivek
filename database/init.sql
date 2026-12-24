@@ -171,6 +171,15 @@ CREATE TABLE IF NOT EXISTS nivek.channel_command_settings (
 CREATE INDEX IF NOT EXISTS channel_command_settings_command_id_idx
   ON nivek.channel_command_settings (command_id);
 
+-- Per-channel On/Off switches for bot activities that have no command of their
+-- own (mirrors database/prod-apply-activity-settings.sql). No row = on.
+-- !dad, !fish, !stalk and !goal use channel_command_settings.enabled instead.
+CREATE TABLE IF NOT EXISTS nivek.channel_activity_settings (
+    channel_twitch_id VARCHAR(64) PRIMARY KEY,
+    autoshout_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Recurring custom messages ("promos" / timers). One promo per channel
 -- (broadcaster_id is UNIQUE). The bot re-posts `message` in `channelname`
 -- (a lowercased Twitch login) every `interval_seconds` while that channel is

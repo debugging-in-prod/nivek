@@ -64,6 +64,12 @@ onMounted(() => {
 
 <template>
   <h2 class="panel-title">!dad Responses</h2>
+  <ActivityToggle
+    activity="dad"
+    label="Dad responses"
+    on-hint="The bot answers !dad in your chat."
+    off-hint="Paused: the bot ignores !dad. Your responses are kept."
+  />
   <p class="panel-lede">
     When someone types <code>!dad</code> in your chat, the bot replies with a random line from your
     responses below (plus the shared defaults).

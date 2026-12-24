@@ -3,6 +3,7 @@ package routes
 import (
 	"github.com/labstack/echo/v4"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints"
+	activityEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/activity"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/autoshout"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/bot"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/channelcmd"
@@ -117,6 +118,9 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	e.PUT(apilib.PutChannelCommandSetting, channelcmd.NewPutSettingEndpoint(svc), authenticated)
 	e.DELETE(apilib.DeleteChannelCommandSetting, channelcmd.NewDeleteSettingEndpoint(svc), authenticated)
 
+	e.GET(apilib.GetChannelActivities, activityEp.NewGetActivitiesEndpoint(svc), authenticated)
+	e.PUT(apilib.PutChannelActivity, activityEp.NewUpdateActivityEndpoint(svc), authenticated)
+
 	e.GET(apilib.GetStalk, stalkEp.NewGetStalkEndpoint(svc), authenticated)
 	e.POST(apilib.PostStalk, stalkEp.NewSetStalkEndpoint(svc), authenticated)
 	e.DELETE(apilib.DeleteStalk, stalkEp.NewClearStalkEndpoint(svc), authenticated)
@@ -181,6 +185,7 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	e.GET(apilib.GetBotChannelCommands, bot.NewGetChannelCommands(svc), botAuth)
 	e.POST(apilib.PostBotCommandUse, bot.NewPostCommandUse(svc), botAuth)
 	e.POST(apilib.PostBotManageChannelCommand, bot.NewPostManageChannelCommand(svc), botAuth)
+	e.GET(apilib.GetBotActivities, bot.NewGetActivitiesEndpoint(svc), botAuth)
 	e.GET(apilib.GetBotAutoShouters, bot.NewGetAutoShoutChatters(svc), botAuth)
 	e.POST(apilib.PostBotAutoShoutIncrement, bot.NewPostAutoShoutIncrement(svc), botAuth)
 	e.POST(apilib.PostBotPromoCreate, bot.NewPostPromoCreateEndpoint(svc), botAuth)

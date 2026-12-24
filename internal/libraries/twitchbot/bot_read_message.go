@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"log"
 	"strings"
+
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/activity"
 )
 
 type chatMessageEvent struct {
@@ -138,12 +140,16 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 	// Count toward the promo activity gate (bot + no-reply already excluded).
 	b.recordChatLine(messageEvent.BroadcasterUserLogin, messageEvent.ChatterUserLogin)
 
-	b.rememberStalkMessage(
-		messageEvent.BroadcasterUserLogin,
-		messageEvent.ChatterUserLogin,
-		messageEvent.ChatterUserName,
-		messageEvent.Message.Text,
-	)
+	// A paused !stalk doesn't record its target either.
+	if b.isStalkTarget(messageEvent.BroadcasterUserLogin, messageEvent.ChatterUserLogin, messageEvent.ChatterUserName) &&
+		b.activityEnabled(messageEvent.BroadcasterUserId, activity.Stalk) {
+		b.rememberStalkMessage(
+			messageEvent.BroadcasterUserLogin,
+			messageEvent.ChatterUserLogin,
+			messageEvent.ChatterUserName,
+			messageEvent.Message.Text,
+		)
+	}
 
 	msg := strings.ToLower(messageEvent.Message.Text)
 	channel := messageEvent.BroadcasterUserLogin
@@ -165,7 +171,8 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 	// front so a target named after another command isn't also fired, and so the
 	// no-arg form still works if the DB seed hasn't loaded into b.commands yet.
 	if isStalkCommand(msg) {
-		if b.commandAllowed(&messageEvent, stalkTrigger, b.builtinCooldownSecs(stalkTrigger)) {
+		if b.triggerEnabled(channelId, stalkTrigger) &&
+			b.commandAllowed(&messageEvent, stalkTrigger, b.builtinCooldownSecs(stalkTrigger)) {
 			log.Printf("[CMD-RECV] [%s] %s: %q", channel, chatter, msg)
 			b.handleStalkCommand(&messageEvent)
 		}
@@ -217,7 +224,7 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 	// only; checked before the cooldown gate, anyone else gets no reply), and
 	// return so the title is never scanned for more commands.
 	if b.goalActive() && isGoalCommand(msg) {
-		if goalRoleAllowed(&messageEvent) &&
+		if goalRoleAllowed(&messageEvent) && b.triggerEnabled(channelId, goalTrigger) &&
 			b.commandAllowed(&messageEvent, goalTrigger, b.builtinCooldownSecs(goalTrigger)) {
 			log.Printf("[CMD-RECV] [%s] %s: %q", channel, chatter, msg)
 			messageEvent.matchedTrigger = goalTrigger
@@ -271,6 +278,11 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 			// !goal later in a line (status only, see parseGoalArgs) is still
 			// mod-only: role check before the gate so others can't burn it.
 			if msgword == goalTrigger && !isModOrBroadcaster(&messageEvent) {
+				continue
+			}
+			// Switched off for this channel on the dashboard. Checked before the
+			// gate so a paused command burns no cooldown and isn't counted.
+			if !b.triggerEnabled(channelId, msgword) {
 				continue
 			}
 			// Central cooldown gate: silently skip a command still cooling down.
