@@ -6,7 +6,7 @@
 2. Core API creates a 256-bit random OAuth `state` value and stores it in a short-lived, HttpOnly, path-scoped cookie.
 3. Twitch redirects to the exact registered callback: `/api/auth/twitch/callback`.
 4. Core API compares `state` in constant time, burns the state cookie, exchanges the one-time authorization code, and resolves the Twitch user through Helix.
-5. The local user is found or created by immutable Twitch user ID.
+5. The local user is found or created by immutable Twitch user ID, and the Twitch token pair is stored encrypted for the overlay's Twitch calls (see [OVERLAY_API.md](OVERLAY_API.md#the-twitch-token)). It never reaches the browser, and failing to store it does not fail the sign-in.
 6. Core API creates a short-lived signed local session and sends it only in the `nivek_session` HttpOnly cookie. The JWT is never placed in a URL, localStorage, or JavaScript state.
 7. A separate readable `nivek_csrf` cookie supplies the double-submit token required in `X-CSRF-Token` for unsafe cookie-authenticated API methods.
 8. The callback redirects to `/auth/landing` without credentials in the URL. The page confirms the session with `GET /api/profile`.

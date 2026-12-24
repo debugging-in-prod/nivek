@@ -44,6 +44,7 @@ const (
 	itGoodCode        = "good-code"
 	itProfileFailCode = "profile-fails"
 	itUserToken       = "user-token"
+	itRefreshToken    = "user-refresh-token"
 	itBadProfileToken = "bad-profile-token"
 )
 
@@ -85,7 +86,7 @@ func (f *fakeTwitch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case r.PostForm.Get("grant_type") == "client_credentials":
 			_, _ = io.WriteString(w, `{"access_token":"app-token","expires_in":3600,"token_type":"bearer"}`)
 		case r.PostForm.Get("code") == itGoodCode:
-			_, _ = io.WriteString(w, `{"access_token":"`+itUserToken+`","expires_in":3600,"token_type":"bearer"}`)
+			_, _ = io.WriteString(w, `{"access_token":"`+itUserToken+`","refresh_token":"`+itRefreshToken+`","scope":["user:write:chat"],"expires_in":3600,"token_type":"bearer"}`)
 		case r.PostForm.Get("code") == itProfileFailCode:
 			_, _ = io.WriteString(w, `{"access_token":"`+itBadProfileToken+`","expires_in":3600,"token_type":"bearer"}`)
 		default:
@@ -360,6 +361,25 @@ func TestIntegrationTwitchCallback(t *testing.T) {
 	}
 	if n := f.userRows(); n != 1 {
 		t.Fatalf("successful sign-in left %d user rows, want 1", n)
+	}
+
+	// The sign-in stored the broadcaster's token for the overlay, sealed.
+	row, err := f.sess.SQL().QueryRowContext(context.Background(), `
+		SELECT t.twitch_user_id, t.access_token, t.refresh_token, t.scopes
+		  FROM nivek.twitch_user_token t JOIN nivek.users u ON u.id = t.user_id
+		 WHERE u.twitch_id = $1`, f.twitch.profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var twitchID, access, refresh, scopes string
+	if err := row.Scan(&twitchID, &access, &refresh, &scopes); err != nil {
+		t.Fatalf("stored token: %v", err)
+	}
+	if twitchID != f.twitch.profileID || scopes != "user:write:chat" {
+		t.Fatalf("stored token for %q with scopes %q", twitchID, scopes)
+	}
+	if strings.Contains(access+refresh, itUserToken) || strings.Contains(access+refresh, itRefreshToken) {
+		t.Fatal("Twitch token stored in plaintext")
 	}
 
 	// The sign-in ran the channel points sync for exactly this broadcaster;

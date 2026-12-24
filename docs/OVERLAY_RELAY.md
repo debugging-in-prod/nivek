@@ -56,6 +56,7 @@ only pushed to an overlay that is connected at that moment.
 | `DELETE /api/overlay/device/:id` | Session + CSRF | Revoke a device token |
 | `POST /api/bot/overlay/command` | Bot HMAC | Push one chat command to the connected overlay ([live only](#chat-commands)) |
 | `POST /api/overlay/diagnostics` | Device token as `Authorization: Bearer` | Sanitized diagnostics log upload ([contract](OVERLAY_DIAGNOSTICS.md)) |
+| `/api/overlay/twitch/*` | Device token as `Authorization: Bearer` | Outbound Twitch calls as the broadcaster: lookups, chat, shoutout, raid, title, rewards ([contract](OVERLAY_API.md)) |
 
 `/api/overlay/eventsub` must stay outside the JWT middleware and the
 credentialed CORS policy: Twitch authenticates by signing the message, not by
