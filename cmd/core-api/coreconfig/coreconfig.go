@@ -11,6 +11,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/kelseyhightower/envconfig"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/greeting"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/twitchext"
 )
 
@@ -81,6 +82,15 @@ type CoreAPIConfig struct {
 	// endpoint (404). The retired OVERLAY_DOWNLOAD_ALLOWLIST variable may still be
 	// set in a deployment's environment; nothing reads it.
 	OverlayDownloadPath string `envconfig:"OVERLAY_DOWNLOAD_PATH" default:""`
+
+	// Dashboard greeting written by a local model (docs/LOCAL_GREETING_LLM.md).
+	// Raw strings: envconfig panics on a malformed bool or duration, and this
+	// optional feature must not stop the API. Read them through GreetingLLM().
+	GreetingLLMEnabled string `envconfig:"GREETING_LLM_ENABLED" default:"false"`
+	GreetingLLMURL     string `envconfig:"GREETING_LLM_URL" default:""`
+	GreetingLLMModel   string `envconfig:"GREETING_LLM_MODEL" default:""`
+	GreetingLLMTimeout string `envconfig:"GREETING_LLM_TIMEOUT" default:""`
+	GreetingLLMTTL     string `envconfig:"GREETING_LLM_TTL" default:""`
 }
 
 // CoreApiConfig is retained as a type alias for compatibility.
@@ -214,6 +224,11 @@ func (c CoreAPIConfig) ExtensionAllowedOrigin() string {
 // OverlayDownloadEnabled reports whether an overlay build path is configured.
 func (c CoreAPIConfig) OverlayDownloadEnabled() bool {
 	return strings.TrimSpace(c.OverlayDownloadPath) != ""
+}
+
+// GreetingLLM returns the dashboard greeting settings, with defaults applied.
+func (c CoreAPIConfig) GreetingLLM() greeting.Config {
+	return greeting.ParseConfig(c.GreetingLLMEnabled, c.GreetingLLMURL, c.GreetingLLMModel, c.GreetingLLMTimeout, c.GreetingLLMTTL)
 }
 
 func (c CoreAPIConfig) FrontendOrigin() string {

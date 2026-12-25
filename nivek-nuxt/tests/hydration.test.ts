@@ -45,6 +45,7 @@ async function render(file: string, { auth, path = '/', mounted = false }: Scena
   const stubs = ['Logout', 'BotStats', 'BotOptInToggle', 'AutoShout', 'FishScore', 'DadResponses']
   stubs.push(
     'OverlaySetup',
+    'PersonalGreeting',
     'Promos',
     'Stalk',
     'BitsGoal',
@@ -108,6 +109,14 @@ test('homepage: swaps the placeholder for the real root after mount', async () =
   assert.deepEqual(rootClass(signedIn), ['dashboard'])
   const pending = await render(PAGE, { auth: SERVER, mounted: true })
   assert.deepEqual(rootClass(pending), ['auth-loading'])
+})
+
+test('homepage: the personalised greeting mounts only when the profile enables it', async () => {
+  const off = await render(PAGE, { auth: SIGNED_IN, mounted: true })
+  assert.ok(!off.includes('data-stub="PersonalGreeting"'))
+  const auth = { ...SIGNED_IN, user: { ...SIGNED_IN.user, greeting_enabled: true } }
+  const on = await render(PAGE, { auth, mounted: true })
+  assert.ok(on.includes('data-stub="PersonalGreeting"'))
 })
 
 test('overlay: signed out after mount offers sign-in and hides the setup steps', async () => {

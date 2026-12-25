@@ -92,6 +92,13 @@ func NewWebhookListener(bot *Bot) {
 		newPartChannelEndpoint(bot),
 		nivekmiddleware.NewHMACMiddleware("BOT_API_HMAC_KEY"),
 	)
+	if bot.recentChat != nil {
+		e.POST(
+			api.PostBotRecentChat,
+			newRecentChatEndpoint(bot),
+			nivekmiddleware.NewHMACMiddleware("BOT_API_HMAC_KEY"),
+		)
+	}
 
 	ln, err := listenWebhook(addr, fallbackWebhookListenAddress, !explicit)
 	if err != nil {

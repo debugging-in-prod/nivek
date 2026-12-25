@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/api"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/greeting"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/twitchauth"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/twitchbot"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/twitcheventsub"
@@ -63,6 +64,7 @@ func main() {
 		DiscordWebhookURL:    getEnv("TWITCH_BOT_DISCORD_WEBHOOK", ""),
 		WebhookListenAddress: getEnv("WEBHOOK_LISTEN_ADDRESS", ""),
 		EventSubSecret:       eventSubSecret,
+		GreetingChatEnabled:  greeting.ParseEnabled(os.Getenv("GREETING_LLM_ENABLED")),
 	}
 	log.Printf("Ignoring chat from %d no-reply logins (built-in bot accounts + TWITCH_BOT_NO_REPLY_LOGINS %v + the bot's own login)",
 		twitchbot.NoReplyLoginCount(config.NoReplyLogins, config.BotUsername), config.NoReplyLogins)

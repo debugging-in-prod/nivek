@@ -17,6 +17,7 @@ export const API_ROUTES = {
     OverlayDevices: '/overlay/device',
     PutBotOptIn: '/bot-optin',
     Weather: '/weather',
+    Greeting: '/greeting',
     GetFishScore: '/fishing',
     GetAutoShoutChatters: '/auto-shout',
     PostCreateAutoShoutChatter: '/auto-shout',
