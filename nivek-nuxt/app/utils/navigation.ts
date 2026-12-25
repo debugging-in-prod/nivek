@@ -17,14 +17,13 @@ export function siteNavLinks(ctx: NavContext): NavLink[] {
   return [
     { to: '/', label: ctx.signedIn ? 'Dashboard' : 'Home' },
     { to: '/commands', label: 'Commands' },
-    { to: '/df', label: 'DF Dashboard' },
     { to: '/overlay', label: 'Overlay' },
     { to: '/devlog', label: 'Devlog' },
   ]
 }
 
 // Whether a nav link is the current page. `/` only matches exactly; other
-// links also match their sub-pages (/df/help keeps "DF Dashboard" current).
+// links also match their sub-pages (/commands/x keeps "Commands" current).
 export function isNavLinkActive(currentPath: string, linkTo: string): boolean {
   const path = normalizePath(currentPath)
   const to = normalizePath(linkTo)
@@ -46,7 +45,6 @@ export function isFullWidthRoute(path: string): boolean {
 // Top-bar title for a route.
 export function pageTitleFor(path: string, signedIn: boolean): string {
   if (isNavLinkActive(path, '/commands')) return 'Commands'
-  if (isNavLinkActive(path, '/df')) return 'DF Dashboard'
   if (isNavLinkActive(path, '/overlay')) return 'Overlay'
   if (isNavLinkActive(path, '/devlog')) return 'Devlog'
   if (isNavLinkActive(path, '/auth')) return 'Signing in…'

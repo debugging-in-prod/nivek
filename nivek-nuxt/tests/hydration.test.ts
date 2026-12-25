@@ -92,7 +92,16 @@ for (const [state, auth] of [
     }
   })
 
-  for (const path of ['/', '/commands', '/df', '/overlay']) {
+  test(`layout: the DF Dashboard is not in the nav (${state})`, async () => {
+    for (const mounted of [false, true]) {
+      const html = await render(LAYOUT, { auth, mounted })
+      assert.ok(html.includes('href="/commands"'), 'the nav is rendered')
+      assert.ok(!html.includes('href="/df'))
+      assert.ok(!html.includes('DF Dashboard'))
+    }
+  })
+
+  for (const path of ['/', '/commands', '/devlog', '/overlay']) {
     test(`layout: first client render matches the server (${state}, ${path})`, async () => {
       const server = await render(LAYOUT, { auth: SERVER, path })
       assert.ok(rootClass(server).includes('shell--public'))

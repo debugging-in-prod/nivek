@@ -14,8 +14,9 @@ for (const signedIn of [false, true]) {
     const links = siteNavLinks({ signedIn })
     assert.deepEqual(
       links.map((l) => l.to),
-      ['/', '/commands', '/df', '/overlay', '/devlog'],
+      ['/', '/commands', '/overlay', '/devlog'],
     )
+    assert.ok(!links.some((l) => l.to.startsWith('/df') || /\bDF\b/.test(l.label)))
     assert.equal(links[0]?.label, signedIn ? 'Dashboard' : 'Home')
   })
 }
@@ -27,10 +28,10 @@ test('isNavLinkActive: home matches only the root', () => {
 })
 
 test('isNavLinkActive: sections match their sub-pages but not prefixes', () => {
-  assert.equal(isNavLinkActive('/df', '/df'), true)
-  assert.equal(isNavLinkActive('/df/help', '/df'), true)
-  assert.equal(isNavLinkActive('/df/', '/df'), true)
-  assert.equal(isNavLinkActive('/dfx', '/df'), false)
+  assert.equal(isNavLinkActive('/overlay', '/overlay'), true)
+  assert.equal(isNavLinkActive('/overlay/help', '/overlay'), true)
+  assert.equal(isNavLinkActive('/overlay/', '/overlay'), true)
+  assert.equal(isNavLinkActive('/overlayx', '/overlay'), false)
   assert.equal(isNavLinkActive('/commands#top', '/commands'), true)
 })
 
@@ -45,7 +46,6 @@ test('isFullWidthRoute: /df and its sub-pages only', () => {
 
 test('pageTitleFor: maps routes to top-bar titles', () => {
   assert.equal(pageTitleFor('/commands', true), 'Commands')
-  assert.equal(pageTitleFor('/df/citizens', false), 'DF Dashboard')
   assert.equal(pageTitleFor('/overlay', true), 'Overlay')
   assert.equal(pageTitleFor('/devlog', false), 'Devlog')
   assert.equal(pageTitleFor('/auth/landing', false), 'Signing in…')

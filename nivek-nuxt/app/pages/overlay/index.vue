@@ -103,9 +103,9 @@ useHead({
     <section class="disclaimer" aria-labelledby="disclaimer-heading">
       <h2 id="disclaimer-heading">Heads up: this is unfinished software</h2>
       <p>
-        The overlay is in early development. Expect bugs, rough edges, missing features and changes
-        that may break your setup. Some features need extra configuration inside the app, and only a
-        Windows build is available here. Try it off stream before you rely on it live.
+        The overlay is in early development. Expect bugs, rough edges and missing features. Some
+        features need extra configuration inside the app, and only a Windows build is available
+        here. Try it off stream before you rely on it live.
       </p>
     </section>
 

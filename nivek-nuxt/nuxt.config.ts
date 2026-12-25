@@ -7,6 +7,14 @@ export default defineNuxtConfig({
   nitro: {
     compressPublicAssets: true,
   },
+  hooks: {
+    // The DF Dashboard is hidden: app/pages/df/ stays in the repo, but its pages
+    // get no route, so /df and everything under it is a normal 404.
+    'pages:extend'(pages) {
+      const visible = pages.filter((page) => !/^\/df(\/|$)/.test(page.path))
+      pages.splice(0, pages.length, ...visible)
+    },
+  },
   routeRules: {
     '/**': {
       headers: {

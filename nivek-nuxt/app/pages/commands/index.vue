@@ -95,13 +95,6 @@ useHead({ title: 'Commands — peanutbudderbot' })
         </li>
       </ul>
     </section>
-
-    <section class="panel see-also">
-      <p>
-        Running a Dwarf Fortress stream? The <code>!DF</code> commands have their own
-        <NuxtLink to="/df/help">help page</NuxtLink>.
-      </p>
-    </section>
   </div>
 </template>
 
@@ -193,13 +186,5 @@ useHead({ title: 'Commands — peanutbudderbot' })
   margin-bottom: 1rem;
   color: var(--color-text);
   opacity: 0.8;
-}
-.see-also {
-  text-align: center;
-  font-size: 0.95rem;
-}
-.see-also p {
-  margin: 0;
-  opacity: 0.85;
 }
 </style>
