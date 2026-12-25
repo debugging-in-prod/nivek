@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Chat activity for the overlay. The bot scores how busy a live channel's chat
+// Chat activity for the overlay. The bot scores how busy a channel's chat
 // is (twitchbot/chat_activity.go); core-api only checks the numbers, turns them
 // into a MsgChatActivity frame and hands it to the overlay that is connected
 // right now (Registry.PushEphemeral). Nothing here is stored or replayed: an old
@@ -43,7 +43,9 @@ type ActivityPayload struct {
 	Triggered bool `json:"triggered"`
 	// Cooldown is true from the trigger until another one is possible.
 	Cooldown bool `json:"cooldown"`
-	Live     bool `json:"live"`
+	// Live false tells the overlay to show level 0. The bot always sends true,
+	// also while the stream is offline.
+	Live bool `json:"live"`
 }
 
 // ActivityRequest is the body of POST /bot/overlay/activity.

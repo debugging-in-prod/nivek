@@ -22,7 +22,6 @@ type activityRig struct {
 	t         *testing.T
 	tr        *chatActivityTracker
 	clk       *fakeClock
-	live      bool
 	delivered bool
 	err       error
 	n         int
@@ -33,7 +32,7 @@ func newActivityRig(t *testing.T) *activityRig {
 	clk := &fakeClock{t: time.Unix(1_000_000, 0)}
 	tr := newChatActivityTracker()
 	tr.now = clk.now
-	return &activityRig{t: t, tr: tr, clk: clk, live: true, delivered: true}
+	return &activityRig{t: t, tr: tr, clk: clk, delivered: true}
 }
 
 // chat records n messages, each from a new chatter.
@@ -47,7 +46,7 @@ func (r *activityRig) chat(n int) {
 func (r *activityRig) tick() []overlayrelay.ActivityRequest {
 	r.t.Helper()
 	var out []overlayrelay.ActivityRequest
-	for _, p := range r.tr.tick(func(string) bool { return r.live }) {
+	for _, p := range r.tr.tick() {
 		if err := overlayrelay.ValidateActivityRequest(p.req); err != nil {
 			r.t.Fatalf("core-api would refuse %+v: %v", p.req, err)
 		}
@@ -178,7 +177,6 @@ func TestChatActivityFilters(t *testing.T) {
 	t.Parallel()
 	b, _ := dispatchBot(&atomic.Int32{})
 	b.chatActivity = newChatActivityTracker()
-	b.live = map[string]bool{"somechannel": true, "offline": false}
 	count := func() int {
 		a := b.chatActivity.channels["somechannel"]
 		if a == nil {
@@ -193,8 +191,6 @@ func TestChatActivityFilters(t *testing.T) {
 	b.handleWebhookMessage(&EventSubSubscriptionResponse{Event: []byte(foreign)})
 	b.handleWebhookMessage(chatEvent("self", "1", "peanutbudderbot", "hi", false))
 	b.handleWebhookMessage(chatEvent("bot", "77", "nightbot", "hi", false))
-	b.handleWebhookMessage(chatEventIn("10", "offline", "o1", "42", "alice", "hi", false))
-	b.handleWebhookMessage(chatEventIn("11", "unknown", "o2", "42", "alice", "hi", false))
 	if len(b.chatActivity.channels) != 0 {
 		t.Fatalf("filtered messages were counted: %v", b.chatActivity.channels)
 	}
@@ -317,34 +313,183 @@ func TestChatActivityLevelFallsDuringCooldown(t *testing.T) {
 	}
 }
 
-func TestChatActivityOfflineClears(t *testing.T) {
+// Offline and unknown channels are counted and relayed like live ones, and a
+// stream starting or ending doesn't disturb the window.
+func TestChatActivityIgnoresStreamState(t *testing.T) {
+	t.Parallel()
+	b, _ := dispatchBot(&atomic.Int32{})
+	b.chatActivity = newChatActivityTracker()
+	clk := &fakeClock{t: time.Unix(1_000_000, 0)}
+	b.chatActivity.now = clk.now
+	b.live = map[string]bool{"live": true, "offline": false}
+	for i, login := range []string{"live", "offline", "unknown"} {
+		b.handleWebhookMessage(chatEventIn(fmt.Sprint(10+i), login, "m-"+login, "42", "alice", "hi", false))
+	}
+	check := func(step string) {
+		t.Helper()
+		got := map[string]overlayrelay.ActivityRequest{}
+		for _, p := range b.chatActivity.tick() {
+			if err := overlayrelay.ValidateActivityRequest(p.req); err != nil {
+				t.Errorf("%s: core-api would refuse %+v: %v", step, p.req, err)
+			}
+			got[p.login] = p.req
+			b.chatActivity.done(p, true, nil)
+		}
+		for i, login := range []string{"live", "offline", "unknown"} {
+			want := overlayrelay.ActivityRequest{
+				ChannelTwitchID: fmt.Sprint(10 + i),
+				ActivityPayload: overlayrelay.ActivityPayload{Level: 0.05, MsgsPerMin: 1, Target: 20, Live: true},
+			}
+			if got[login] != want {
+				t.Errorf("%s: %s pushed %+v, want %+v", step, login, got[login], want)
+			}
+		}
+	}
+	check("first")
+	b.setLive("live", false)
+	b.setLive("offline", true)
+	clk.advance(activityHeartbeat)
+	check("after the streams changed")
+}
+
+// finalFrame is the last frame of a channel that went quiet.
+var finalFrame = overlayrelay.ActivityRequest{
+	ChannelTwitchID: "9",
+	ActivityPayload: overlayrelay.ActivityPayload{Target: 20, Live: true},
+}
+
+func TestChatActivityDrainsThenEvicts(t *testing.T) {
+	t.Parallel()
+	for name, fail := range map[string]error{"delivered": nil, "core-api down": errors.New("down")} {
+		t.Run(name, func(t *testing.T) {
+			r := newActivityRig(t)
+			r.delivered, r.err = fail == nil, fail
+			for round := range 3 { // an evicted channel works again, every time
+				r.chat(8)
+				first := r.tick()
+				if len(first) != 1 || first[0].Level != 0.4 {
+					t.Fatalf("round %d: first push %+v", round, first)
+				}
+				r.clk.advance(30 * time.Second)
+				r.chat(4)
+				got := r.run(10*time.Minute, nil)
+				prev := 1.0
+				for i, p := range got {
+					last := i == len(got)-1
+					if p.Level > prev || (p.Level == 0) != last {
+						t.Fatalf("round %d: frame %d of %d: %+v after level %v", round, i, len(got), p, prev)
+					}
+					prev = p.Level
+				}
+				if len(got) == 0 || got[len(got)-1] != finalFrame {
+					t.Fatalf("round %d: pushed %+v, want a last frame %+v", round, got, finalFrame)
+				}
+				if len(r.tr.channels) != 0 {
+					t.Fatalf("round %d: idle channel kept in memory", round)
+				}
+			}
+		})
+	}
+}
+
+func TestChatActivityEvictsEveryIdleChannel(t *testing.T) {
 	t.Parallel()
 	r := newActivityRig(t)
-	r.chat(30)
-	r.tick() // hold starts
-	r.live = false
-	r.clk.advance(activityTriggerHold - time.Millisecond)
-	if got := r.tick(); len(got) != 0 {
-		t.Fatalf("pushed inside the minimum interval: %+v", got)
+	for i := range 500 {
+		r.tr.record(fmt.Sprint("chan", i), fmt.Sprint(i+1), "alice")
 	}
-	r.clk.advance(time.Millisecond)
-	got := r.tick()
-	want := overlayrelay.ActivityRequest{ChannelTwitchID: "9", ActivityPayload: overlayrelay.ActivityPayload{Target: 20}}
-	if len(got) != 1 || got[0] != want {
-		t.Fatalf("pushed %+v, want %+v", got, want)
+	zeros := map[string]int{}
+	for _, p := range r.run(2*time.Minute, func() { r.tr.record("busy", "9999", "bob") }) {
+		if p.Level == 0 {
+			zeros[p.ChannelTwitchID]++
+		}
 	}
-	if len(r.tr.channels) != 0 {
-		t.Fatal("offline channel kept in memory")
+	if len(r.tr.channels) != 1 || r.tr.channels["busy"] == nil {
+		t.Fatalf("%d channels kept, want only the busy one", len(r.tr.channels))
 	}
-	if got := r.run(time.Minute, nil); len(got) != 0 {
-		t.Fatalf("offline channel still pushed: %+v", got)
+	if len(zeros) != 500 {
+		t.Fatalf("%d channels got a level 0 frame, want 500", len(zeros))
+	}
+	for id, n := range zeros {
+		if n != 1 {
+			t.Errorf("channel %s got %d level 0 frames, want 1", id, n)
+		}
+	}
+}
+
+// Evicting a quiet channel must not end its cooldown early.
+func TestChatActivityCooldownSurvivesIdle(t *testing.T) {
+	t.Parallel()
+	r := newActivityRig(t)
+	r.chat(20)
+	r.tick()
+	r.clk.advance(activityTriggerHold)
+	if got := r.tick(); triggers(got) != 1 {
+		t.Fatalf("no trigger: %+v", got)
+	}
+	firedAt := r.clk.now()
+	r.run(90*time.Second, nil)
+	if r.total() != 0 || r.tr.channels["somechannel"] == nil {
+		t.Fatalf("90s in: %d messages, channels %v; want an empty window, still tracked", r.total(), r.tr.channels)
+	}
+	if n := triggers(r.run(20*time.Second, r.keepHot)); n != 0 {
+		t.Fatalf("%d triggers inside the cooldown after a lull", n)
 	}
 
-	// The next stream starts from nothing.
-	r.live = true
+	// Quiet from here on: the cooldown ends, then the last frame, then eviction.
+	got := r.run(activityCooldown-r.clk.now().Sub(firedAt)-activityTickInterval, nil)
+	if len(got) == 0 || !got[len(got)-1].Cooldown || r.tr.channels["somechannel"] == nil {
+		t.Fatalf("just before the cooldown ends: %+v", got)
+	}
+	got = r.run(time.Minute, nil)
+	if len(got) != 1 || got[0] != finalFrame || len(r.tr.channels) != 0 {
+		t.Fatalf("after the cooldown: pushed %+v, channels %v", got, r.tr.channels)
+	}
+
+	r.chat(20)
+	if n := triggers(r.run(activityTriggerHold+activityTickInterval, nil)); n != 1 {
+		t.Fatalf("%d triggers after eviction, want 1", n)
+	}
+}
+
+// Chat that resumes around the last frame neither overtakes it nor is lost.
+func TestChatActivityResumesAroundFinalFrame(t *testing.T) {
+	t.Parallel()
+	r := newActivityRig(t)
 	r.chat(1)
-	if got := r.tick(); len(got) != 1 || got[0].MsgsPerMin != 1 || got[0].Cooldown {
-		t.Fatalf("next stream: %+v", got)
+	r.tick()
+	r.clk.advance(time.Minute)
+	final := r.tr.tick()
+	if len(final) != 1 || final[0].req != finalFrame {
+		t.Fatalf("pushed %+v, want %+v", final, finalFrame)
+	}
+	r.clk.advance(activityPushMinInterval)
+	if got := r.tick(); len(got) != 0 || len(r.tr.channels) != 1 {
+		t.Fatalf("while the last frame is in flight: pushed %+v, channels %v", got, r.tr.channels)
+	}
+	r.chat(2)
+	if got := r.tick(); len(got) != 0 {
+		t.Fatalf("overtook the last frame: %+v", got)
+	}
+	r.tr.done(final[0], true, nil)
+	if got := r.tick(); len(got) != 1 || got[0].MsgsPerMin != 2 {
+		t.Fatalf("resumed chat: %+v", got)
+	}
+
+	// That activity ends with its own last frame. Chatting right after it still
+	// waits for the throttle.
+	r.clk.advance(time.Minute)
+	if got := r.tick(); len(got) != 1 || got[0] != finalFrame {
+		t.Fatalf("second last frame: %+v", got)
+	}
+	r.chat(3)
+	r.clk.advance(activityPushMinInterval - time.Millisecond)
+	if got := r.tick(); len(got) != 0 {
+		t.Fatalf("inside the minimum interval: %+v", got)
+	}
+	r.clk.advance(time.Millisecond)
+	if got := r.tick(); len(got) != 1 || got[0].MsgsPerMin != 3 {
+		t.Fatalf("after the minimum interval: %+v", got)
 	}
 }
 
@@ -427,11 +572,10 @@ func TestChatActivitySkipsUndelivered(t *testing.T) {
 func TestChatActivityOnePushInFlight(t *testing.T) {
 	t.Parallel()
 	r := newActivityRig(t)
-	isLive := func(string) bool { return true }
 	r.chat(20)
-	first := r.tr.tick(isLive)
+	first := r.tr.tick()
 	r.clk.advance(activityTriggerHold)
-	if got := r.tr.tick(isLive); len(first) != 1 || len(got) != 0 {
+	if got := r.tr.tick(); len(first) != 1 || len(got) != 0 {
 		t.Fatalf("first %+v, while in flight %+v", first, got)
 	}
 	// The trigger that came up meanwhile goes out once the push is done, once.
@@ -465,10 +609,10 @@ func TestChatActivityReachesCoreAPI(t *testing.T) {
 	}
 	b, _ := dispatchBot(&atomic.Int32{})
 	b.coreAPI, b.chatActivity, b.live = client, newChatActivityTracker(), map[string]bool{}
-	b.setLive("SomeChannel", true)
+	b.setLive("SomeChannel", false) // the stream's state doesn't matter
 	b.handleWebhookMessage(chatEvent("m1", "42", "alice", "a private joke", false))
 
-	pushes := b.chatActivity.tick(b.knownLive)
+	pushes := b.chatActivity.tick()
 	if len(pushes) != 1 {
 		t.Fatalf("pushes = %+v", pushes)
 	}

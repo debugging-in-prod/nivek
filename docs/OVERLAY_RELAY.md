@@ -679,8 +679,9 @@ connection, or each one fires twice.
 
 ### Chat activity
 
-How busy a live channel's chat is, for a temperature widget that fills up and
-fires an effect. It arrives as a `chat_activity` frame:
+How busy a channel's chat is, for a temperature widget that fills up and fires an
+effect. It works the same whether or not the channel is streaming, so it can be
+set up and tested offline. It arrives as a `chat_activity` frame:
 
 ```json
 {"type":"chat_activity","level":0.4,"msgs_per_min":8,"target":20,
@@ -697,7 +698,7 @@ Every field is always present.
 | `target` | number | The rate that gives level 1. 20 today; read it from the frame. |
 | `triggered` | bool | Fire the effect now. `true` on one frame per trigger. |
 | `cooldown` | bool | `true` from the trigger (that frame included) until another one is possible, 3 minutes later. |
-| `live` | bool | `false` only on the last frame of a stream, with `level` and `msgs_per_min` 0. |
+| `live` | bool | Always `true` today, also while the stream is offline: it does not say whether the channel is streaming. An overlay shows level 0 for a frame with `false`, which must have `level` and `msgs_per_min` 0. |
 | `ts` | string | When nivek sent the frame, RFC 3339 in UTC. |
 
 **Live only, never replayed**, exactly like a `command` frame: no `seq`, no `id`,
@@ -720,10 +721,10 @@ triggers again 2 seconds later.
 **When frames are sent.** At most every 2 seconds, when `level` moved by 0.02 or
 more, and at least every 10 seconds. A trigger is sent at once. While no overlay
 is connected the bot only tries every 10 seconds (and on a trigger), so a newly
-connected overlay gets its first frame within about 10 seconds. Nothing is sent
-for a stream until its first counted message. When the stream ends, one last
-frame clears the level, and the next stream starts from nothing, cooldown
-included.
+connected overlay gets its first frame within about 10 seconds, if there is
+activity to report. Once the window is empty and any cooldown is over, one last
+frame with `level` 0 and `cooldown` `false` is sent, and then nothing until the
+next counted message. A stream starting or ending changes nothing.
 
 An overlay should treat about 30 seconds without a frame as level 0: the last
 frame can be lost, for example when the bot restarts.
@@ -731,7 +732,7 @@ frame can be lost, for example when the bot restarts.
 The bot sends the frame's fields except `type` and `ts`, plus
 `channel_twitch_id`, to `POST /api/bot/overlay/activity`, signed like every other
 `/api/bot` route. The answer is `{"delivered":true}`, or `{"delivered":false}`
-when no overlay took it. Out-of-range values, or an offline channel with any
+when no overlay took it. Out-of-range values, or `live` `false` with any
 activity, get a 400. The bot never retries. As with commands, it only sees chat
 in channels where it can read it over EventSub.
 

@@ -290,7 +290,7 @@ type Bot struct {
 	// greeting (recent_chat.go). Nil unless Config.GreetingChatEnabled.
 	recentChat *greeting.ChatBuffer
 
-	// chatActivity scores how busy each live channel's chat is, for the overlay's
+	// chatActivity scores how busy each channel's chat is, for the overlay's
 	// activity widget (chat_activity.go).
 	chatActivity *chatActivityTracker
 }
@@ -436,7 +436,7 @@ func (b *Bot) Start(ctx context.Context) error {
 	// message path; failures are logged and dropped (usage_tracker.go).
 	go b.usage.run(ctx, usageFlushInterval, b.usageSinkFn())
 
-	// Relay each live channel's chat activity level to its overlay. Off the
+	// Relay each channel's chat activity level to its overlay. Off the
 	// message path; a failed push is dropped (chat_activity.go).
 	go b.runChatActivityLoop(ctx)
 

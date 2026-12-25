@@ -12,13 +12,15 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
 )
 
-// Chat activity temperature (issue #116): how busy each live channel's chat is,
-// relayed to the streamer's overlay as live-only chat_activity frames.
+// Chat activity temperature (issue #116): how busy each channel's chat is,
+// relayed to the streamer's overlay as ephemeral chat_activity frames. It works
+// whether or not the channel is streaming, so a streamer can set it up offline.
 //
 // handleWebhookMessage records each message that passed its filters; only who
 // spoke and when is kept, never the text. A background loop scores the channels
 // every activityTickInterval and sends what is due to core-api. Everything lives
-// in memory, for live channels only, and a failed push is dropped.
+// in memory, a channel is forgotten once its chat goes quiet, and a failed push
+// is dropped.
 const (
 	activityBucketSize = 10 * time.Second
 	activityBuckets    = 6 // buckets in the 60s window
@@ -49,7 +51,7 @@ type activityBucket struct {
 	byChatter map[string]int
 }
 
-// channelActivity is one live channel's window, trigger and push state. Guarded
+// channelActivity is one channel's window, trigger and push state. Guarded
 // by chatActivityTracker.mu.
 type channelActivity struct {
 	twitchID string
@@ -67,6 +69,9 @@ type channelActivity struct {
 	// heartbeat and triggers are sent.
 	delivered bool
 	failing   bool // the last push errored (already logged)
+	// finalSent is whether the level 0 frame that ends this activity went out.
+	// Nothing more is sent until the channel is evicted or somebody chats.
+	finalSent bool
 }
 
 // count returns the window's messages and how many of them are chatter's.
@@ -143,7 +148,7 @@ type chatActivityTracker struct {
 	mu       sync.Mutex // guards channels and everything in it
 	now      func() time.Time
 	target   float64                     // messages per minute at level 1
-	channels map[string]*channelActivity // key: lowercase login; live channels that have chatted
+	channels map[string]*channelActivity // key: lowercase login; channels with recent chat or a running cooldown
 }
 
 func newChatActivityTracker() *chatActivityTracker {
@@ -154,8 +159,8 @@ func newChatActivityTracker() *chatActivityTracker {
 	}
 }
 
-// record counts one chat message. The caller has checked that the channel is
-// live and that the message passed the bot's filters.
+// record counts one chat message. The caller has checked that the message passed
+// the bot's filters.
 func (t *chatActivityTracker) record(login, twitchID, chatter string) {
 	if t == nil || login == "" || twitchID == "" || chatter == "" {
 		return
@@ -176,10 +181,11 @@ func (t *chatActivityTracker) record(login, twitchID, chatter string) {
 	a.add(now, chatter)
 }
 
-// tick scores every channel and returns the pushes that are due. A channel that
-// is no longer live is cleared at once, gets one last frame with level 0 and
-// live false, and is forgotten.
-func (t *chatActivityTracker) tick(isLive func(login string) bool) []activityPush {
+// tick scores every channel and returns the pushes that are due. A channel whose
+// window is empty and whose cooldown is over gets one last frame with level 0
+// and is then evicted. Only record adds channels, so an evicted one stays silent
+// until somebody chats.
+func (t *chatActivityTracker) tick() []activityPush {
 	if t == nil {
 		return nil
 	}
@@ -188,22 +194,24 @@ func (t *chatActivityTracker) tick(isLive func(login string) bool) []activityPus
 	now := t.now()
 	var due []activityPush
 	for login, a := range t.channels {
-		live := isLive(login)
-		if !live {
-			a.buckets = [activityBuckets]activityBucket{}
-			a.hotSince, a.cooldownUntil, a.pendingTrigger = time.Time{}, time.Time{}, false
+		total, _ := a.count(now, "")
+		level := min(1, float64(total)/t.target)
+		a.updateTrigger(now, level)
+		// A running cooldown keeps the channel: evicting it would let the next
+		// burst trigger early.
+		idle := total == 0 && !now.Before(a.cooldownUntil)
+		if idle {
+			// The eviction waits like a push would, so chat that resumes right
+			// after the last frame can't overtake it or skip the throttle.
 			if a.inFlight || now.Sub(a.lastPush) < activityPushMinInterval {
 				continue
 			}
-			delete(t.channels, login)
-		}
-		total, _ := a.count(now, "")
-		level := min(1, float64(total)/t.target)
-		if live {
-			a.updateTrigger(now, level)
-			if !a.pushDue(now, level) {
+			if a.finalSent {
+				delete(t.channels, login)
 				continue
 			}
+		} else if !a.pushDue(now, level) {
+			continue
 		}
 		due = append(due, activityPush{channel: a, login: login, req: overlayrelay.ActivityRequest{
 			ChannelTwitchID: a.twitchID,
@@ -213,11 +221,13 @@ func (t *chatActivityTracker) tick(isLive func(login string) bool) []activityPus
 				Target:     t.target,
 				Triggered:  a.pendingTrigger,
 				Cooldown:   now.Before(a.cooldownUntil),
-				Live:       live,
+				// Not the stream's state: overlays show level 0 for a frame
+				// with live false, which would hide offline chat.
+				Live: true,
 			},
 		}})
 		a.inFlight, a.pendingTrigger = true, false
-		a.lastPush, a.lastLevel = now, level
+		a.lastPush, a.lastLevel, a.finalSent = now, level, idle
 	}
 	return due
 }
@@ -236,20 +246,10 @@ func (t *chatActivityTracker) done(p activityPush, delivered bool, err error) {
 }
 
 // recordChatActivity counts a message that passed handleWebhookMessage's
-// filters, if its channel is live. "!" commands count like any other message.
+// filters, whether or not the channel is live. "!" commands count like any other
+// message.
 func (b *Bot) recordChatActivity(message *chatMessageEvent) {
-	if b.chatActivity == nil || !b.knownLive(message.BroadcasterUserLogin) {
-		return
-	}
 	b.chatActivity.record(message.BroadcasterUserLogin, message.BroadcasterUserId, message.ChatterUserId)
-}
-
-// knownLive reports whether EventSub/boot state says a channel is live. Unknown
-// counts as offline.
-func (b *Bot) knownLive(login string) bool {
-	b.liveMu.Lock()
-	defer b.liveMu.Unlock()
-	return b.live[strings.ToLower(login)]
 }
 
 // runChatActivityLoop scores and relays chat activity until ctx is done.
@@ -270,14 +270,14 @@ func (b *Bot) runChatActivityLoop(ctx context.Context) {
 }
 
 // relayChatActivity runs one tick. Each push gets its own goroutine, at most one
-// per live channel, so a slow core-api can't delay another channel's trigger.
+// per channel, so a slow core-api can't delay another channel's trigger.
 func (b *Bot) relayChatActivity(ctx context.Context) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[OVERLAY] chat activity panic recovered: %v", r)
 		}
 	}()
-	for _, p := range b.chatActivity.tick(b.knownLive) {
+	for _, p := range b.chatActivity.tick() {
 		go b.pushChatActivity(ctx, p)
 	}
 }
