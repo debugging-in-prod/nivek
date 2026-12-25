@@ -67,7 +67,7 @@ func newService(cfg coreconfig.CoreAPIConfig, logger *logrus.Logger) *greetingSv
 		chat = client
 	}
 	logger.Infof("[Greeting] enabled: model %s, timeout %s, ttl %s", greetingCfg.Model, greetingCfg.Timeout, greetingCfg.TTL)
-	llm := greetingSvc.NewLLMClient(greetingCfg.URL, greetingCfg.Model, greetingCfg.Timeout)
+	llm := greetingSvc.NewLLMClient(greetingCfg.URL, greetingCfg.Model, greetingCfg.APIKey, greetingCfg.Timeout)
 	return greetingSvc.NewService(greetingCfg, llm, channels, chat, logger.Warnf)
 }
 

@@ -32,6 +32,7 @@ type Config struct {
 	Enabled bool
 	URL     string        // llama-server root, without /v1
 	Model   string        // model name sent in the request
+	APIKey  string        // bearer token for llama-server; empty sends none. Never log it.
 	Timeout time.Duration // one generation request
 	TTL     time.Duration // how long a greeting counts as fresh
 }
@@ -39,7 +40,7 @@ type Config struct {
 // ParseConfig turns raw env values into a Config. It never fails: this is a
 // cosmetic feature, so a typo turns it off or falls back to a default instead
 // of stopping core-api. Timeout is kept within 1s-60s and TTL within 15m-30m.
-func ParseConfig(enabled, url, model, timeout, ttl string) Config {
+func ParseConfig(enabled, url, model, apiKey, timeout, ttl string) Config {
 	url = strings.TrimRight(strings.TrimSpace(url), "/")
 	url = strings.TrimSuffix(url, "/v1")
 	if url == "" {
@@ -53,6 +54,7 @@ func ParseConfig(enabled, url, model, timeout, ttl string) Config {
 		Enabled: ParseEnabled(enabled),
 		URL:     url,
 		Model:   model,
+		APIKey:  strings.TrimSpace(apiKey),
 		Timeout: parseDuration(timeout, DefaultTimeout, minTimeout, maxTimeout),
 		TTL:     parseDuration(ttl, DefaultTTL, minTTL, maxTTL),
 	}

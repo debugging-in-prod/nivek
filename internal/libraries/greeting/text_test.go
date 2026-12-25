@@ -57,16 +57,16 @@ func TestSanitizeGreetingClampsRunes(t *testing.T) {
 
 func TestParseConfig(t *testing.T) {
 	t.Parallel()
-	def := ParseConfig("", "", "", "", "")
+	def := ParseConfig("", "", "", " ", "", "")
 	if def != (Config{URL: DefaultURL, Model: DefaultModel, Timeout: DefaultTimeout, TTL: DefaultTTL}) {
 		t.Errorf("defaults = %+v", def)
 	}
-	bad := ParseConfig("yes please", "", "", "fast", "20")
+	bad := ParseConfig("yes please", "", "", "", "fast", "20")
 	if bad != def {
 		t.Errorf("malformed values = %+v, want the defaults", bad)
 	}
-	got := ParseConfig("true", " http://host:1/v1/ ", "m", "10m", "1s")
-	if got != (Config{Enabled: true, URL: "http://host:1", Model: "m", Timeout: maxTimeout, TTL: minTTL}) {
+	got := ParseConfig("true", " http://host:1/v1/ ", "m", " test-key\n", "10m", "1s")
+	if got != (Config{Enabled: true, URL: "http://host:1", Model: "m", APIKey: "test-key", Timeout: maxTimeout, TTL: minTTL}) {
 		t.Errorf("clamped = %+v", got)
 	}
 }

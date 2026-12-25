@@ -89,6 +89,7 @@ type CoreAPIConfig struct {
 	GreetingLLMEnabled string `envconfig:"GREETING_LLM_ENABLED" default:"false"`
 	GreetingLLMURL     string `envconfig:"GREETING_LLM_URL" default:""`
 	GreetingLLMModel   string `envconfig:"GREETING_LLM_MODEL" default:""`
+	GreetingLLMAPIKey  string `envconfig:"GREETING_LLM_API_KEY" default:""`
 	GreetingLLMTimeout string `envconfig:"GREETING_LLM_TIMEOUT" default:""`
 	GreetingLLMTTL     string `envconfig:"GREETING_LLM_TTL" default:""`
 }
@@ -228,7 +229,7 @@ func (c CoreAPIConfig) OverlayDownloadEnabled() bool {
 
 // GreetingLLM returns the dashboard greeting settings, with defaults applied.
 func (c CoreAPIConfig) GreetingLLM() greeting.Config {
-	return greeting.ParseConfig(c.GreetingLLMEnabled, c.GreetingLLMURL, c.GreetingLLMModel, c.GreetingLLMTimeout, c.GreetingLLMTTL)
+	return greeting.ParseConfig(c.GreetingLLMEnabled, c.GreetingLLMURL, c.GreetingLLMModel, c.GreetingLLMAPIKey, c.GreetingLLMTimeout, c.GreetingLLMTTL)
 }
 
 func (c CoreAPIConfig) FrontendOrigin() string {

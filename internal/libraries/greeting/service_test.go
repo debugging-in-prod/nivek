@@ -115,7 +115,7 @@ func (c *clock) advance(d time.Duration) {
 func newTestService(t *testing.T, llm *fakeLLM, channels ChannelReader, chat ChatReader) (*Service, *clock) {
 	t.Helper()
 	cfg := Config{Enabled: true, URL: llm.URL, Model: "test-model", Timeout: 5 * time.Second, TTL: 20 * time.Minute}
-	s := NewService(cfg, NewLLMClient(cfg.URL, cfg.Model, cfg.Timeout), channels, chat, func(string, ...any) {})
+	s := NewService(cfg, NewLLMClient(cfg.URL, cfg.Model, "", cfg.Timeout), channels, chat, func(string, ...any) {})
 	c := &clock{t: time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)}
 	s.now = c.now
 	return s, c
@@ -137,7 +137,7 @@ func (s *Service) idle() bool { s.mu.Lock(); defer s.mu.Unlock(); return !s.busy
 func TestDisabledDoesNothing(t *testing.T) {
 	t.Parallel()
 	llm := newFakeLLM(t)
-	s := NewService(ParseConfig("", llm.URL, "", "", ""), NewLLMClient(llm.URL, "test-model", time.Second), fakeTwitch{}, nil, nil)
+	s := NewService(ParseConfig("", llm.URL, "", "", "", ""), NewLLMClient(llm.URL, "test-model", "", time.Second), fakeTwitch{}, nil, nil)
 	if s != nil {
 		t.Fatal("disabled config built a service")
 	}
