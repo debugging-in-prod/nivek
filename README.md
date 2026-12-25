@@ -1,18 +1,14 @@
 # nivek
 
-A Go-based Twitch integration platform for live Dwarf Fortress streaming.
+A Go-based Twitch chatbot and integration platform for streamers.
 
-**nivek** lets Twitch chat interact with a running Dwarf Fortress game while automated snapshots feed a public web dashboard. The repository contains independent Go services, a Nuxt frontend, PostgreSQL persistence, EventSub integration, HMAC-authenticated machine-to-machine APIs, and an outbound snapshot pipeline.
+**nivek** runs a chat bot in streamers' Twitch channels and gives each streamer a web dashboard for managing it. The repository contains independent Go services, a Nuxt frontend, PostgreSQL persistence, EventSub integration, and HMAC-authenticated machine-to-machine APIs.
 
 ## Architecture
 
-![Architecture diagram](docs/architecture.png)
-
-- **`cmd/twitch-bot`** — Twitch IRC bot that joins active channels, validates chat input, and forwards supported commands.
-- **`cmd/df-executor`** — Receives authenticated commands and executes them on the Dwarf Fortress host.
-- **`cmd/df-snapshot-pusher`** — Reads atomic DFHack snapshots, validates and compresses them, signs the payload, and sends it outbound to Core API.
-- **`cmd/core-api`** — Echo backend for Twitch sign-in, user features, snapshot ingestion, and dashboard APIs.
-- **`nivek-nuxt`** — Nuxt 4 SSR frontend and public dashboard.
+- **`cmd/twitch-bot`** — Twitch IRC bot that joins active channels, validates chat input, and runs supported commands.
+- **`cmd/core-api`** — Echo backend for Twitch sign-in, user features, and dashboard APIs.
+- **`nivek-nuxt`** — Nuxt 4 SSR frontend: public pages and the streamer dashboard.
 
 ## Authentication
 
