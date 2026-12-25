@@ -248,4 +248,6 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	// Pushed to the connected overlay only: no relay service, so nothing is
 	// logged to overlay_event or replayed.
 	e.POST(apilib.PostBotOverlayCommand, bot.NewPostOverlayCommandEndpoint(overlayRegistry), botAuth)
+	// Chat activity level, computed by the bot. Pushed the same live-only way.
+	e.POST(apilib.PostBotOverlayActivity, bot.NewPostOverlayActivityEndpoint(overlayRegistry), botAuth)
 }

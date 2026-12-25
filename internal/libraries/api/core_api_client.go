@@ -135,6 +135,9 @@ type CoreAPIClient interface {
 	// connected overlay. Live only: with no overlay connected it is dropped and
 	// comes back as Delivered false, not an error.
 	PushOverlayCommand(ctx context.Context, req overlayrelay.CommandRequest) (overlayrelay.CommandResponse, error)
+	// PushOverlayActivity sends a channel's current chat activity level to its
+	// connected overlay. Live only, like PushOverlayCommand.
+	PushOverlayActivity(ctx context.Context, req overlayrelay.ActivityRequest) (overlayrelay.ActivityResponse, error)
 }
 
 type coreAPIClientImpl struct {
@@ -747,6 +750,18 @@ func (c *coreAPIClientImpl) PushOverlayCommand(ctx context.Context, req overlayr
 	var resp overlayrelay.CommandResponse
 	if err := c.doCtx(ctx, http.MethodPost, PostBotOverlayCommand, "", body, &resp); err != nil {
 		return overlayrelay.CommandResponse{}, err
+	}
+	return resp, nil
+}
+
+func (c *coreAPIClientImpl) PushOverlayActivity(ctx context.Context, req overlayrelay.ActivityRequest) (overlayrelay.ActivityResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return overlayrelay.ActivityResponse{}, fmt.Errorf("marshal overlay activity: %w", err)
+	}
+	var resp overlayrelay.ActivityResponse
+	if err := c.doCtx(ctx, http.MethodPost, PostBotOverlayActivity, "", body, &resp); err != nil {
+		return overlayrelay.ActivityResponse{}, err
 	}
 	return resp, nil
 }

@@ -41,8 +41,8 @@ func TestOverlayCommandEndpoint(t *testing.T) {
 	}
 	want := overlayrelay.ServerFrame{Type: overlayrelay.MsgCommand, CommandPayload: &overlayrelay.CommandPayload{
 		Command: "b", Args: []string{"20"}, UserID: "42", UserLogin: "alice", UserName: "Alice",
-		UserColor: "#FF7F50", IsMod: true, TS: "2026-12-05T12:00:00Z",
-	}}
+		UserColor: "#FF7F50", IsMod: true,
+	}, TS: "2026-12-05T12:00:00Z"}
 	if got := <-conn.Out(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("frame = %+v %+v", got, got.CommandPayload)
 	}

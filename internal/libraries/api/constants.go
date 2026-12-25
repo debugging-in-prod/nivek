@@ -166,6 +166,9 @@ const (
 	// PostBotOverlayCommand pushes one chat command to the connected overlay.
 	// Live only: nothing is stored or replayed.
 	PostBotOverlayCommand = "/bot/overlay/command"
+	// PostBotOverlayActivity pushes a channel's chat activity level to the
+	// connected overlay. Live only, like PostBotOverlayCommand.
+	PostBotOverlayActivity = "/bot/overlay/activity"
 
 	PostBotJoinChannel = "/internal/join"
 	PostBotPartChannel = "/internal/part"

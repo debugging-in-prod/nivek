@@ -289,6 +289,10 @@ type Bot struct {
 	// recentChat holds live channels' last few messages for the dashboard
 	// greeting (recent_chat.go). Nil unless Config.GreetingChatEnabled.
 	recentChat *greeting.ChatBuffer
+
+	// chatActivity scores how busy each live channel's chat is, for the overlay's
+	// activity widget (chat_activity.go).
+	chatActivity *chatActivityTracker
 }
 
 func NewBot(
@@ -352,6 +356,7 @@ func NewBot(
 		infoSlots:         make(chan struct{}, infoMaxInFlight),
 		usage:             newUsageTracker(),
 		activities:        newActivityCache(),
+		chatActivity:      newChatActivityTracker(),
 	}
 	if twitchClient != nil {
 		bot.info = twitchClient
@@ -430,6 +435,10 @@ func (b *Bot) Start(ctx context.Context) error {
 	// Ship per-channel command-usage counters to core-api every ~60s. Off the
 	// message path; failures are logged and dropped (usage_tracker.go).
 	go b.usage.run(ctx, usageFlushInterval, b.usageSinkFn())
+
+	// Relay each live channel's chat activity level to its overlay. Off the
+	// message path; a failed push is dropped (chat_activity.go).
+	go b.runChatActivityLoop(ctx)
 
 	// Start IRC client with panic recovery and auto-reconnect
 	go b.connectWithPanicRecovery(ctx)

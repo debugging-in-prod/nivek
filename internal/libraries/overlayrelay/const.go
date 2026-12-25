@@ -369,6 +369,9 @@ const (
 	// now (CommandFrame). Like MsgSubscriptions it has no seq, is never stored
 	// or replayed, and is ignored by overlays that don't know it.
 	MsgCommand = "command"
+	// MsgChatActivity carries the channel's current chat activity level
+	// (ActivityFrame). Live only, exactly like MsgCommand.
+	MsgChatActivity = "chat_activity"
 )
 
 // Hello is the first frame the overlay sends. Since is the last seq it durably
@@ -387,8 +390,12 @@ type ClientFrame struct {
 
 // ServerFrame is anything the relay sends down. Event is set only for
 // MsgEvent frames, nested under "event". CommandPayload is set only for
-// MsgCommand frames and is embedded, so its fields sit next to "type"; when it
-// is nil encoding/json leaves them all out.
+// MsgCommand frames and ActivityPayload only for MsgChatActivity frames. Both
+// are embedded, so their fields sit next to "type"; when one is nil
+// encoding/json leaves its fields all out. The two must not share a JSON field
+// name: encoding/json silently drops a name that two embedded structs both have.
+// That is why TS, which both frames carry, is here. TS is when core-api sent the
+// frame, RFC 3339 in UTC, and is left out of every other frame type.
 //
 // EnabledSubscriptionTypes is set only on MsgReady and MsgSubscriptions frames: the
 // overlay EventSub subscription types Twitch has confirmed enabled for this
@@ -414,6 +421,8 @@ type ServerFrame struct {
 	Event                    *Event    `json:"event,omitempty"`
 	EnabledSubscriptionTypes *[]string `json:"enabled_subscription_types,omitempty"`
 	*CommandPayload
+	*ActivityPayload
+	TS string `json:"ts,omitempty"`
 }
 
 // SubscriptionsFrame builds the MsgSubscriptions frame for types: a sorted

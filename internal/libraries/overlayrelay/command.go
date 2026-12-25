@@ -57,12 +57,12 @@ type CommandResponse struct {
 }
 
 // CommandPayload is the body of a MsgCommand frame, flattened into the frame
-// next to "type". Every field is always present. This is a contract with the
-// overlay client (docs/OVERLAY_RELAY.md): keep the field names stable.
+// next to "type" and "ts" (ServerFrame.TS). Every field is always present. This
+// is a contract with the overlay client (docs/OVERLAY_RELAY.md): keep the field
+// names stable.
 //
 // UserColor is the chatter's "#RRGGBB" name colour, or "" when they never set
-// one. IsMod is the moderator badge, so it is false for the broadcaster. TS is
-// when core-api sent the command, RFC 3339 in UTC.
+// one. IsMod is the moderator badge, so it is false for the broadcaster.
 type CommandPayload struct {
 	Command       string   `json:"command"`
 	Args          []string `json:"args"`
@@ -72,7 +72,6 @@ type CommandPayload struct {
 	UserColor     string   `json:"user_color"`
 	IsMod         bool     `json:"is_mod"`
 	IsBroadcaster bool     `json:"is_broadcaster"`
-	TS            string   `json:"ts"`
 }
 
 type invalidCommand string
@@ -130,6 +129,5 @@ func CommandFrame(r CommandRequest, now time.Time) ServerFrame {
 		UserColor:     r.UserColor,
 		IsMod:         r.IsMod,
 		IsBroadcaster: r.IsBroadcaster,
-		TS:            now.UTC().Format(time.RFC3339),
-	}}
+	}, TS: now.UTC().Format(time.RFC3339)}
 }
