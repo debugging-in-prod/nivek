@@ -10,6 +10,7 @@ package botclient
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -56,6 +57,12 @@ func NewClient(baseURL, hmacKeyHex string) (*Client, error) {
 // (e.g. "/internal/join"); the bot's Echo mounts routes at root, so — unlike
 // api.CoreAPIClient — there is no "/api" prefix in the signed path.
 func (c *Client) do(method, path string, body []byte) error {
+	_, err := c.send(context.Background(), method, path, body)
+	return err
+}
+
+// send is do with a context, returning the response body.
+func (c *Client) send(ctx context.Context, method, path string, body []byte) ([]byte, error) {
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	canonical := fmt.Sprintf("%s\n%s\n%s\n%s\n%s", method, path, "", ts, body)
 	mac := hmac.New(sha256.New, c.hmacKey)
@@ -66,9 +73,9 @@ func (c *Client) do(method, path string, body []byte) error {
 	if body != nil {
 		bodyReader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequest(method, c.baseURL+path, bodyReader)
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bodyReader)
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("X-Nivek-Timestamp", ts)
 	req.Header.Set("X-Nivek-HMAC", sig)
@@ -78,15 +85,15 @@ func (c *Client) do(method, path string, body []byte) error {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("http: %w", err)
+		return nil, fmt.Errorf("http: %w", err)
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("bot %s %s: status %d: %s", method, path, resp.StatusCode, respBody)
+		return nil, fmt.Errorf("bot %s %s: status %d: %s", method, path, resp.StatusCode, respBody)
 	}
-	return nil
+	return respBody, nil
 }
 
 // JoinChannel tells the bot to join a broadcaster's chat immediately.
@@ -106,4 +113,22 @@ func (c *Client) PartChannel(broadcasterUserLogin string) error {
 		return fmt.Errorf("marshal part request: %w", err)
 	}
 	return c.do(http.MethodPost, api.PostBotPartChannel, body)
+}
+
+// RecentChat returns the last few chat messages the bot holds in memory for a
+// live channel, oldest first. It satisfies greeting.ChatReader.
+func (c *Client) RecentChat(ctx context.Context, broadcasterUserLogin string) ([]string, error) {
+	body, err := json.Marshal(map[string]string{"twitch_login": broadcasterUserLogin})
+	if err != nil {
+		return nil, fmt.Errorf("marshal recent chat request: %w", err)
+	}
+	raw, err := c.send(ctx, http.MethodPost, api.PostBotRecentChat, body)
+	if err != nil {
+		return nil, err
+	}
+	var out api.RecentChatResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("decode recent chat: %w", err)
+	}
+	return out.Messages, nil
 }

@@ -102,6 +102,7 @@ const features = [
         <h1 class="dash-greeting">
           {{ getGreeting() }}, <span class="green">{{ displayName }}</span>
         </h1>
+        <PersonalGreeting v-if="auth.user.greeting_enabled" />
         <p class="meta">Manage how peanutbudderbot behaves in your chat.</p>
       </div>
       <BotOptInToggle />

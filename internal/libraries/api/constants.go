@@ -18,6 +18,10 @@ const (
 
 	PostWeather = "/weather"
 
+	// Personalised line beside the dashboard header greeting, session channel
+	// only. {} unless GREETING_LLM_ENABLED is on (docs/LOCAL_GREETING_LLM.md).
+	GetGreeting = "/greeting"
+
 	GetAutoShoutChatters       = "/auto-shout"
 	PostCreateAutoShoutChatter = "/auto-shout"
 	PutUpdateAutoShoutChatter  = "/auto-shout/:id"
@@ -165,4 +169,12 @@ const (
 
 	PostBotJoinChannel = "/internal/join"
 	PostBotPartChannel = "/internal/part"
+	// PostBotRecentChat reads a live channel's last few chat messages from the
+	// bot's memory. Registered only when GREETING_LLM_ENABLED is on.
+	PostBotRecentChat = "/internal/recent-chat"
 )
+
+// RecentChatResponse is the bot's answer to PostBotRecentChat, oldest first.
+type RecentChatResponse struct {
+	Messages []string `json:"messages"`
+}

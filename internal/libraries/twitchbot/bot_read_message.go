@@ -139,6 +139,7 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 
 	// Count toward the promo activity gate (bot + no-reply already excluded).
 	b.recordChatLine(messageEvent.BroadcasterUserLogin, messageEvent.ChatterUserLogin)
+	b.rememberRecentChat(messageEvent.BroadcasterUserLogin, messageEvent.Message.Text)
 
 	// A paused !stalk doesn't record its target either.
 	if b.isStalkTarget(messageEvent.BroadcasterUserLogin, messageEvent.ChatterUserLogin, messageEvent.ChatterUserName) &&

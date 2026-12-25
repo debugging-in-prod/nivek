@@ -14,6 +14,7 @@ import (
 	"github.com/gempir/go-twitch-irc/v4"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/api"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/commands"
+	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/greeting"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/hangman"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overseer"
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/twitcheventsub"
@@ -120,6 +121,11 @@ type Config struct {
 	// EventSubSecret verifies EventSub delivery signatures (env
 	// TWITCH_EVENTSUB_SECRET). Empty makes the listener reject every delivery.
 	EventSubSecret string
+
+	// GreetingChatEnabled keeps the last few chat messages of each live channel
+	// in memory for core-api's dashboard greeting (env GREETING_LLM_ENABLED).
+	// Off by default: nothing is kept and no route is added.
+	GreetingChatEnabled bool
 }
 
 // botID returns the bot's Twitch user id: BotId, or DefaultBotID when empty.
@@ -279,6 +285,10 @@ type Bot struct {
 
 	// activities caches each channel's dashboard On/Off switches (activity.go).
 	activities *activityCache
+
+	// recentChat holds live channels' last few messages for the dashboard
+	// greeting (recent_chat.go). Nil unless Config.GreetingChatEnabled.
+	recentChat *greeting.ChatBuffer
 }
 
 func NewBot(
@@ -345,6 +355,9 @@ func NewBot(
 	}
 	if twitchClient != nil {
 		bot.info = twitchClient
+	}
+	if config.GreetingChatEnabled {
+		bot.recentChat = greeting.NewChatBuffer()
 	}
 
 	// Global builtin commands: retry at boot, and if core-api is still down,
@@ -598,6 +611,9 @@ func (b *Bot) setLive(login string, live bool) {
 	b.liveMu.Lock()
 	b.live[login] = live
 	b.liveMu.Unlock()
+	if !live {
+		b.recentChat.Drop(login)
+	}
 }
 
 // mentionsBot reports whether the message text @-mentions the bot by username.

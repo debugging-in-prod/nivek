@@ -14,6 +14,7 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/df"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/fishing"
 	goalEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/goal"
+	greetingEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/greeting"
 	"github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/overlay"
 	promoEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/promo"
 	stalkEp "github.com/tim-the-toolman-taylor/nivek/cmd/core-api/endpoints/stalk"
@@ -100,6 +101,7 @@ func RegisterRoutes(svc nivek.NivekService, e *echo.Group, overlaySubLocks *over
 	e.GET(apilib.GetUserTasks, task.NewGetUserTasksEndpoint(svc), authenticated)
 	e.POST(apilib.PostCreateUserTask, task.NewPostCreateUserTaskEndpoint(svc), authenticated)
 	e.POST(apilib.PostWeather, weather.NewGetWeatherEndpoint(svc), authenticated)
+	e.GET(apilib.GetGreeting, greetingEp.NewGetGreetingEndpoint(svc), authenticated)
 	e.GET(apilib.GetFishingScore, fishing.NewGetFishingScoreEndpoint(svc), authenticated)
 
 	e.GET(apilib.GetAutoShoutChatters, autoshout.NewGetAutoShoutChattersEndpoint(svc), authenticated)

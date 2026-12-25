@@ -65,6 +65,14 @@ services:
       # of Twitch logins. Empty allowlist disables the route (404).
       OVERLAY_DOWNLOAD_PATH: ${OVERLAY_DOWNLOAD_PATH:-/dist/RidiculousStream-windows.zip}
       OVERLAY_DOWNLOAD_ALLOWLIST: ${OVERLAY_DOWNLOAD_ALLOWLIST:-}
+      # Dashboard greeting from a local model, off by default
+      # (docs/LOCAL_GREETING_LLM.md).
+      GREETING_LLM_ENABLED: ${GREETING_LLM_ENABLED:-false}
+      GREETING_LLM_URL: ${GREETING_LLM_URL:-http://172.19.0.1:8081}
+      GREETING_LLM_MODEL: ${GREETING_LLM_MODEL:-}
+      GREETING_LLM_API_KEY: ${GREETING_LLM_API_KEY:-}
+      GREETING_LLM_TIMEOUT: ${GREETING_LLM_TIMEOUT:-}
+      GREETING_LLM_TTL: ${GREETING_LLM_TTL:-}
     volumes:
       # Overlay build for the gated download endpoint, mounted read-only (the
       # container is read_only:true anyway). The host dir must exist and hold

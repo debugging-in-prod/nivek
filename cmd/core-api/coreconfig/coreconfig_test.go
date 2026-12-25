@@ -1,6 +1,10 @@
 package coreconfig
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/kelseyhightower/envconfig"
+)
 
 func validTestConfig() CoreAPIConfig {
 	return CoreAPIConfig{
@@ -195,6 +199,19 @@ func TestOverlayDownloadDisabledWithoutPath(t *testing.T) {
 	for _, path := range []string{"", "  "} {
 		if (CoreAPIConfig{OverlayDownloadPath: path}).OverlayDownloadEnabled() {
 			t.Fatalf("path %q: download enabled", path)
+		}
+	}
+}
+
+func TestGreetingLLMAPIKeyFromEnv(t *testing.T) {
+	for _, key := range []string{"", "test-key"} {
+		t.Setenv("GREETING_LLM_API_KEY", key)
+		var cfg CoreAPIConfig
+		if err := envconfig.Process("", &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.GreetingLLM().APIKey; got != key {
+			t.Errorf("APIKey = %q, want %q", got, key)
 		}
 	}
 }
