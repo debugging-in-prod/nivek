@@ -140,6 +140,7 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 	// Count toward the promo activity gate (bot + no-reply already excluded).
 	b.recordChatLine(messageEvent.BroadcasterUserLogin, messageEvent.ChatterUserLogin)
 	b.rememberRecentChat(messageEvent.BroadcasterUserLogin, messageEvent.Message.Text)
+	b.recordChatActivity(&messageEvent)
 
 	// A paused !stalk doesn't record its target either.
 	if b.isStalkTarget(messageEvent.BroadcasterUserLogin, messageEvent.ChatterUserLogin, messageEvent.ChatterUserName) &&
@@ -263,7 +264,8 @@ func (b *Bot) handleWebhookMessage(notification *EventSubSubscriptionResponse) {
 	// Overlay commands (!b 20, !nuke, ...) run on the streamer's overlay, not
 	// here: evaluated by the bot (role, channel switch, cooldown gate), then
 	// sent on as one live-only command. A message that isn't one of these makes
-	// no relay call: raw chat is never forwarded. Returns so the arguments are never scanned for more triggers.
+	// no relay call: raw chat is never forwarded (chat_activity.go sends counts
+	// only). Returns so the arguments are never scanned for more triggers.
 	if cmd, ok := b.matchOverlayCommand(&messageEvent); ok {
 		b.handleOverlayCommand(&messageEvent, cmd)
 		b.maybeAutoShout(channel, channelId, chatter, messageEvent.ChatterUserName)

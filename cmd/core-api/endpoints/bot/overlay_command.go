@@ -8,9 +8,9 @@ import (
 	"github.com/tim-the-toolman-taylor/nivek/internal/libraries/overlayrelay"
 )
 
-// overlayCommandPusher is the part of *overlayrelay.Registry the overlay
-// command endpoint uses.
-type overlayCommandPusher interface {
+// ephemeralPusher is the part of *overlayrelay.Registry the live-only overlay
+// endpoints (command, activity) use.
+type ephemeralPusher interface {
 	PushEphemeral(broadcasterTwitchID string, frame overlayrelay.ServerFrame) bool
 }
 
@@ -26,7 +26,7 @@ func NewPostOverlayCommandEndpoint(registry *overlayrelay.Registry) echo.Handler
 	return postOverlayCommandHandler(registry, time.Now)
 }
 
-func postOverlayCommandHandler(registry overlayCommandPusher, now func() time.Time) echo.HandlerFunc {
+func postOverlayCommandHandler(registry ephemeralPusher, now func() time.Time) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		var req overlayrelay.CommandRequest
 		if err := c.Bind(&req); err != nil {

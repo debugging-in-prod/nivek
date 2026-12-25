@@ -42,8 +42,9 @@ the push is dropped and the event is picked up from the cursor on the next
 connect. Nothing on the ingest path ever blocks on a slow client — Twitch
 expects an acknowledgement within seconds.
 
-[Chat commands](#chat-commands) are the exception: they skip the log and are
-only pushed to an overlay that is connected at that moment.
+[Chat commands](#chat-commands) and [chat activity](#chat-activity) are the
+exception: they skip the log and are only pushed to an overlay that is connected
+at that moment.
 
 ## Routes
 
@@ -55,6 +56,7 @@ only pushed to an overlay that is connected at that moment.
 | `POST /api/overlay/device` | Session + CSRF | Mint a device token (replaces any prior one) |
 | `DELETE /api/overlay/device/:id` | Session + CSRF | Revoke a device token |
 | `POST /api/bot/overlay/command` | Bot HMAC | Push one chat command to the connected overlay ([live only](#chat-commands)) |
+| `POST /api/bot/overlay/activity` | Bot HMAC | Push the channel's chat activity level to the connected overlay ([live only](#chat-activity)) |
 | `POST /api/overlay/diagnostics` | Device token as `Authorization: Bearer` | Sanitized diagnostics log upload ([contract](OVERLAY_DIAGNOSTICS.md)) |
 | `/api/overlay/twitch/*` | Device token as `Authorization: Bearer` | Outbound Twitch calls as the broadcaster: lookups, chat, shoutout, raid, title, rewards ([contract](OVERLAY_API.md)) |
 
@@ -575,7 +577,8 @@ as a `command` frame:
 any message that does not start with one of the commands below is dropped there:
 the bot makes no relay call for it, so it is never written to `overlay_event` or
 forwarded to the overlay. An overlay cannot get a channel's chat from this
-connection.
+connection. ([Chat activity](#chat-activity) carries message counts, never text or
+who spoke.)
 
 Every field is always present.
 
@@ -673,6 +676,67 @@ it reconnects.
 **Older overlays** ignore the unknown frame type. An overlay that acts on
 `command` frames must stop running the same commands from its own Twitch chat
 connection, or each one fires twice.
+
+### Chat activity
+
+How busy a live channel's chat is, for a temperature widget that fills up and
+fires an effect. It arrives as a `chat_activity` frame:
+
+```json
+{"type":"chat_activity","level":0.4,"msgs_per_min":8,"target":20,
+ "triggered":false,"cooldown":false,"live":true,"ts":"2026-12-24T12:00:00Z"}
+```
+
+Every field is always present.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | string | `"chat_activity"`. |
+| `level` | number | `msgs_per_min / target`, from 0 to 1 (capped). |
+| `msgs_per_min` | number | Counted messages in the last 60 seconds. Not capped by `target`. |
+| `target` | number | The rate that gives level 1. 20 today; read it from the frame. |
+| `triggered` | bool | Fire the effect now. `true` on one frame per trigger. |
+| `cooldown` | bool | `true` from the trigger (that frame included) until another one is possible, 3 minutes later. |
+| `live` | bool | `false` only on the last frame of a stream, with `level` and `msgs_per_min` 0. |
+| `ts` | string | When nivek sent the frame, RFC 3339 in UTC. |
+
+**Live only, never replayed**, exactly like a `command` frame: no `seq`, no `id`,
+no `event`, nothing in the database, and it must not move the cursor. A frame
+that finds no overlay is dropped, a trigger included.
+
+**What counts.** Every chat message, `!` commands included. The text is ignored
+and never leaves the bot. One chatter adds at most 3 messages to the window. The
+bot itself, other chat bots, Twitch redeliveries and messages relayed from
+another channel's Shared Chat don't count. Cheers, redemptions, follows, subs and
+raids add nothing of their own; a cheer's chat message counts as one message. The
+window is six 10-second buckets, so a message leaves it 50 to 60 seconds after it
+was sent.
+
+**Trigger.** The level has to stay at 1 for 2 seconds. A trigger only starts the
+3-minute cooldown: the level is not reset and keeps following chat. The 2 seconds
+aren't counted during the cooldown, so chat that is still at level 1 when it ends
+triggers again 2 seconds later.
+
+**When frames are sent.** At most every 2 seconds, when `level` moved by 0.02 or
+more, and at least every 10 seconds. A trigger is sent at once. While no overlay
+is connected the bot only tries every 10 seconds (and on a trigger), so a newly
+connected overlay gets its first frame within about 10 seconds. Nothing is sent
+for a stream until its first counted message. When the stream ends, one last
+frame clears the level, and the next stream starts from nothing, cooldown
+included.
+
+An overlay should treat about 30 seconds without a frame as level 0: the last
+frame can be lost, for example when the bot restarts.
+
+The bot sends the frame's fields except `type` and `ts`, plus
+`channel_twitch_id`, to `POST /api/bot/overlay/activity`, signed like every other
+`/api/bot` route. The answer is `{"delivered":true}`, or `{"delivered":false}`
+when no overlay took it. Out-of-range values, or an offline channel with any
+activity, get a 400. The bot never retries. As with commands, it only sees chat
+in channels where it can read it over EventSub.
+
+The scorer is `internal/libraries/twitchbot/chat_activity.go`. **Older overlays**
+ignore the unknown frame type.
 
 ### Client frames
 
@@ -799,6 +863,8 @@ still advances for sequenced events.
 - **Chat commands in the overlay.** nivek sends the `command` frames above;
   acting on them in `RSNivekRelay.gd` (in place of the overlay's own Twitch
   chat) is a separate overlay PR.
+- **Chat activity widget in the overlay.** nivek sends the `chat_activity`
+  frames above; drawing the widget and its effect is a separate overlay PR.
 - Broadcasters authorised before `bits:read`, `channel:read:redemptions`,
   `moderator:read:followers` and `channel:read:subscriptions` were added to
   the OAuth scope string hold tokens without them and must sign in again. A
